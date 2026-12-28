@@ -527,7 +527,7 @@ fn explain(e: &Value) -> String {
         "notYourFiles" | "notYourTunnel" => "That isn't yours: it was opened by someone else.".into(),
         "denied" => "The person said no.".into(),
         "approvalTimedOut" => "Nobody approved the command in time. Ask the person to watch the Detour window (or run `detour approve`), then try again.".into(),
-        "hostKeyUnknown" => "Detour has not confirmed this server's key. Ask the person to connect to the host once in Detour and confirm it, or to let you accept new servers' keys (the hostkeys:new scope, which you may request).".into(),
+        "hostKeyUnknown" => "Detour has not confirmed this server's key. Ask the person to connect to the host once in Detour and confirm it, or to let you accept new servers' keys (the hostkeys:new scope, which you may request; it doesn't cover hosts with a saved password).".into(),
         "hostKeyChanged" => "This server's key is not the one Detour knows: it may be another server. Only the person can accept it, in Detour.".into(),
         "needSecret" | "authFailed" | "jumpNeedsLogin" => "The host's login needs a password or passphrase Detour has not saved. Ask the person to save it for this host in Detour.".into(),
         "ambiguousHost" => format!("Several hosts are called that: {}. Use one of these names.", e["options"].as_array().map(|o| o.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
@@ -1787,6 +1787,11 @@ mod tests {
         async fn auth_password(&mut self, user: &str, password: &str) -> Result<russh::server::Auth, Self::Error> {
             Ok(if user == "u" && password == "pw" { russh::server::Auth::Accept } else { russh::server::Auth::reject() })
         }
+
+        async fn channel_open_session(&mut self, _: russh::Channel<russh::server::Msg>, reply: russh::server::ChannelOpenHandle, _: &mut russh::server::Session) -> Result<(), Self::Error> {
+            reply.accept().await;
+            Ok(())
+        }
     }
 
     async fn sshd() -> u16 {
@@ -1840,6 +1845,10 @@ mod tests {
         let mut hosts = base["hosts"].as_array().unwrap().clone();
         hosts.push(jump.take());
         core.me.call("vault_put", json!({ "update": { "hosts": hosts, "keys": [], "snippets": [], "tunnels": [] } })).await.unwrap();
+        // The person was on it once: its saved password goes to no server they haven't confirmed.
+        let open = |trust: Value| json!({ "args": { "vaultId": "personal", "hostId": "jump", "cols": 80, "rows": 24, "trustFingerprint": trust } });
+        let key = core.me.call("session_open", open(Value::Null)).await.unwrap_err()["fingerprint"].clone();
+        core.me.call("session_open", open(key)).await.unwrap();
         core.granted().await;
 
         let port = free_port();

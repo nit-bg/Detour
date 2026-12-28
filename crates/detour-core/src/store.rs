@@ -548,6 +548,12 @@ impl Store {
         let read = t.entries_read();
         if self.cached.get(id) == Some(&read) {
             return;
+/// A login that asks this person for no password: a key or ssh-agent. It opens every server that
+/// knows it, wherever a host points.
+pub fn logs_in_alone(auth: &Auth) -> bool {
+    matches!(auth, Auth::Key { .. } | Auth::Agent)
+}
+
         }
         let Ok(s) = self.unlocked() else { return };
         let Ok(plain) = serde_json::to_vec(&t.cache()) else { return };
@@ -1273,21 +1279,26 @@ impl Store {
         self.save()
     }
 
-    /// Whether a saved password would log in to this host: the host's own, this person's own
-    /// login to it, or this person's login for its group (on or off).
+    /// Whether something this person keeps logs in to this host without them: a saved password, a
+    /// key or their ssh-agent. The host's own login, this person's own login to it, or this
+    /// person's login for its group (on or off).
     pub fn host_has_saved_login(&self, vault: &str, host_id: &str) -> bool {
         let Ok(v) = self.vault() else { return false };
-        if v.team_own.get(&format!("{vault}/{host_id}")).is_some_and(|o| o.password.is_some()) {
+        if v.team_own.get(&format!("{vault}/{host_id}")).is_some_and(|o| o.password.is_some() || logs_in_alone(&o.auth)) {
             return true;
         }
         let Ok((host, _, prefs)) = self.login_in(vault, host_id) else { return false };
         let raw = if vault == PERSONAL { v.hosts.iter().find(|h| h.id == host_id).cloned() } else { self.team(vault).ok().and_then(|t| t.host(host_id)) };
-        host.password.is_some() || prefs.password.is_some() || raw.is_some_and(|h| h.password.is_some() || h.proxy_password.is_some()) || self.group_has_saved_login(vault, &host.group)
+        host.password.is_some()
+            || logs_in_alone(&host.auth)
+            || prefs.password.is_some()
+            || raw.is_some_and(|h| h.password.is_some() || h.proxy_password.is_some() || logs_in_alone(&h.auth))
+            || self.group_has_saved_login(vault, &host.group)
     }
 
-    /// Whether this person's own login for a group of a vault holds a saved password.
+    /// Whether this person's own login for a group of a vault logs in without them (see `host_has_saved_login`).
     pub fn group_has_saved_login(&self, vault: &str, group: &str) -> bool {
-        !group.is_empty() && self.vault().is_ok_and(|v| v.group_prefs.get(&format!("{vault}/team:{group}")).is_some_and(|p| p.password.is_some()))
+        !group.is_empty() && self.vault().is_ok_and(|v| v.group_prefs.get(&format!("{vault}/team:{group}")).is_some_and(|p| p.password.is_some() || p.auth.as_ref().is_some_and(logs_in_alone)))
     }
 
     /// Whether this person forwards ssh-agent to a host.

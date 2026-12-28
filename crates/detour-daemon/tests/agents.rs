@@ -277,6 +277,7 @@ async fn sessions_of(me: &Client) -> usize {
 async fn a_rule_made_ahead_reaches_what_hosts_are_in_and_may_accept_new_server_keys() {
     let socket = start("rules").await;
     let me = person(&socket).await;
+    give_key(&me, "db", "DB").await;
     let agent = hello(&socket, "mcp").await;
 
     // The whole personal vault, made ahead: the agent works at once, no request.
@@ -296,6 +297,17 @@ async fn a_rule_made_ahead_reaches_what_hosts_are_in_and_may_accept_new_server_k
     let mine = ok(&me, "session_open", json!({ "args": { "vaultId": "personal", "hostId": "h2", "cols": 80, "rows": 24 } })).await;
     ok(&me, "session_close", json!({ "sessionId": mine["sessionId"] })).await;
 
+    // Where a saved password would be sent the person still says yes: whoever answered in the
+    // server's place would have it.
+    my_edit(&me, |v| v["hosts"].as_array_mut().unwrap().push(host("h4", "pw", 1))).await;
+    let port = sshd().await;
+    my_edit(&me, |v| {
+        let i = index(v, "pw");
+        v["hosts"][i]["port"] = json!(port);
+    })
+    .await;
+    assert_eq!(kind(agent.call("agent_session_open", open("pw")).await), "hostKeyUnknown");
+
     // A host added later is in the vault, so in the rule.
     let base = ok(&me, "vault_get", json!({})).await;
     let mut next = json!({ "hosts": base["hosts"], "keys": base["keys"], "snippets": base["snippets"], "tunnels": base["tunnels"] });
@@ -304,6 +316,7 @@ async fn a_rule_made_ahead_reaches_what_hosts_are_in_and_may_accept_new_server_k
     next["hosts"].as_array_mut().unwrap().push(h3);
     let old = json!({ "hosts": base["hosts"], "keys": base["keys"], "snippets": base["snippets"], "tunnels": base["tunnels"] });
     ok(&me, "vault_put", json!({ "update": next, "base": old })).await;
+    give_key(&me, "late", "LATE").await;
     ok(&agent, "agent_session_open", open("late")).await;
     assert_eq!(sessions_of(&me).await, 3);
 
@@ -333,7 +346,7 @@ async fn an_agent_changes_a_teams_hosts_only_where_its_rule_reaches() {
     let recovery = ok(&me, "recovery_key_new", json!({})).await;
     let team = ok(&me, "team_create", json!({ "path": shared.display().to_string(), "name": "Acme", "myName": "Me", "recoveryKey": recovery })).await;
     let tid = team["id"].as_str().unwrap().to_string();
-    let t = |id: &str, group: &str| json!({ "id": id, "group": group, "label": id, "address": "10.0.0.1", "port": 22, "user": "root", "auth": { "type": "agent" }, "tags": [], "hasPassword": false });
+    let t = |id: &str, group: &str| json!({ "id": id, "group": group, "label": id, "address": "10.0.0.1", "port": 22, "user": "root", "auth": { "type": "password" }, "tags": [], "hasPassword": false });
     let update = json!({ "hosts": [t("a", "Prod"), t("b", "Stage")], "keys": [], "snippets": [], "tunnels": [] });
     ok(&me, "team_put", json!({ "id": tid, "update": update })).await;
 
@@ -464,6 +477,78 @@ fn index(v: &Value, label: &str) -> usize {
     v["hosts"].as_array().unwrap().iter().position(|h| h["label"] == label).unwrap()
 }
 
+/// A server that lets in one key only, and says which server it is when a command runs.
+#[derive(Clone)]
+struct KeyOnly {
+    name: &'static str,
+    key: russh::keys::PublicKey,
+}
+
+impl server::Server for KeyOnly {
+    type Handler = Self;
+    fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Self {
+        self.clone()
+    }
+}
+
+impl server::Handler for KeyOnly {
+    type Error = russh::Error;
+
+    async fn auth_publickey(&mut self, _: &str, key: russh::server::VerifiedPublicKey<'_>) -> Result<server::Auth, Self::Error> {
+        Ok(if key.public_key.key_data() == self.key.key_data() { server::Auth::Accept } else { server::Auth::reject() })
+    }
+
+    async fn channel_open_session(&mut self, _: Channel<Msg>, reply: server::ChannelOpenHandle, _: &mut Session) -> Result<(), Self::Error> {
+        reply.accept().await;
+        Ok(())
+    }
+
+    async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
+        session.data(channel, b"ready$ ".to_vec())?;
+        Ok(())
+    }
+
+    async fn exec_request(&mut self, channel: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
+        session.data(channel, [self.name.as_bytes(), b" ran: ", data, b"\n"].concat())?;
+        session.exit_status_request(channel, 0)?;
+        session.eof(channel)?;
+        session.close(channel)?;
+        Ok(())
+    }
+}
+
+async fn key_only(name: &'static str, key: russh::keys::PublicKey) -> u16 {
+    let config = Arc::new(server::Config {
+        keys: vec![PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()],
+        auth_rejection_time: Duration::from_millis(10),
+        auth_rejection_time_initial: Some(Duration::from_millis(0)),
+        ..Default::default()
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut s = KeyOnly { name, key };
+    tokio::spawn(async move {
+        let _ = s.run_on_socket(config, &listener).await;
+    });
+    port
+}
+
+/// Makes a key in the person's vault and gives it to a host, on a server that lets in only that key.
+/// Returns the server's port.
+async fn give_key(me: &Client, label: &str, server: &'static str) -> u16 {
+    ok(me, "key_generate", json!({ "vaultId": "personal", "name": format!("k-{label}"), "algorithm": "ed25519", "remember": true })).await;
+    let v = ok(me, "vault_get", json!({})).await;
+    let key = v["keys"].as_array().unwrap().iter().find(|k| k["name"] == format!("k-{label}")).unwrap().clone();
+    let port = key_only(server, russh::keys::PublicKey::from_openssh(key["publicKey"].as_str().unwrap()).unwrap()).await;
+    my_edit(me, |v| {
+        let i = index(v, label);
+        v["hosts"][i]["port"] = json!(port);
+        v["hosts"][i]["auth"] = json!({ "type": "key", "keyId": key["id"] });
+    })
+    .await;
+    port
+}
+
 #[tokio::test]
 async fn a_saved_password_never_follows_a_host_pointed_elsewhere() {
     let socket = start("retarget").await;
@@ -515,7 +600,7 @@ async fn a_host_an_agent_points_somewhere_waits_for_the_persons_yes_to_a_new_key
     // A host with no saved password, never connected to.
     my_edit(&me, |v| {
         let mut h = host("h3", "spare", 22);
-        (h["auth"], h["newPassword"]) = (json!({ "type": "agent" }), Value::Null);
+        h["newPassword"] = Value::Null;
         v["hosts"].as_array_mut().unwrap().push(h);
     })
     .await;
@@ -531,7 +616,7 @@ async fn an_agent_edits_only_what_it_reaches_before_and_after() {
     let agent = hello(&socket, "mcp").await;
     my_edit(&me, |v| {
         let mut a = host("h3", "a", 22);
-        (a["auth"], a["newPassword"], a["group"]) = (json!({ "type": "agent" }), Value::Null, json!("Prod"));
+        (a["newPassword"], a["group"]) = (Value::Null, json!("Prod"));
         let mut b = a.clone();
         (b["id"], b["label"], b["group"]) = (json!("h4"), json!("b"), json!("Stage"));
         v["hosts"].as_array_mut().unwrap().extend([a, b]);
@@ -822,4 +907,59 @@ async fn an_agents_files_on_this_computer_stay_in_its_folder() {
     ok(&agent, "agent_call", call("files_upload", json!({ "local": "got/remote.txt", "remote": format!("{}/copy.txt", home.trim_end_matches('/')), "replace": true }))).await;
     assert_eq!(std::fs::read_to_string(root.join("copy.txt")).unwrap(), "from the server\n");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/* ---------- a login with a key ---------- */
+
+/// `small` and `prod` log in with keys and the person was on both; the agent was given `small`.
+#[tokio::test]
+async fn a_key_never_follows_a_host_an_agent_points_elsewhere() {
+    let socket = start("key-retarget").await;
+    let me = person(&socket).await;
+    let agent = hello(&socket, "mcp").await;
+    my_edit(&me, |v| {
+        for (id, label) in [("s1", "small"), ("s2", "prod"), ("s3", "typed")] {
+            let mut h = host(id, label, 1);
+            h["newPassword"] = Value::Null;
+            v["hosts"].as_array_mut().unwrap().push(h);
+        }
+    })
+    .await;
+    give_key(&me, "small", "SMALL").await;
+    let prod = give_key(&me, "prod", "PROD").await;
+    for id in ["s1", "s2"] {
+        let open = |fp: Value| json!({ "args": { "vaultId": "personal", "hostId": id, "cols": 80, "rows": 24, "trustFingerprint": fp } });
+        let fp = me.call("session_open", open(Value::Null)).await.unwrap_err()["fingerprint"].clone();
+        let s = ok(&me, "session_open", open(fp)).await;
+        ok(&me, "session_close", json!({ "sessionId": s["sessionId"] })).await;
+    }
+    let token = granted(&agent, &me, json!(["small", "typed"]), json!(["exec", "vault:edit"])).await;
+    let v = ok(&me, "vault_get", json!({})).await;
+    let prod_key = v["hosts"][index(&v, "prod")]["auth"].clone();
+
+    let refused = |r: Result<Value, Value>, what: &str| {
+        let e = r.expect_err(what);
+        assert_eq!((&e["kind"], &e["reason"]), (&json!("forbidden"), &json!("savedLogin")), "{what}");
+    };
+    let set = |label: &'static str, fields: Value| {
+        move |v: &mut Value| {
+            let i = index(v, label);
+            for (k, x) in fields.as_object().unwrap() {
+                v["hosts"][i][k] = x.clone();
+            }
+        }
+    };
+    refused(agent_edit(&agent, &token, set("small", json!({ "port": prod }))).await, "its address");
+    refused(agent_edit(&agent, &token, set("small", json!({ "port": prod, "auth": prod_key }))).await, "its address and key");
+    refused(agent_edit(&agent, &token, set("small", json!({ "user": "root" }))).await, "its user");
+    refused(agent_edit(&agent, &token, set("small", json!({ "proxy": { "type": "jump", "hostId": "s2" } }))).await, "its way there");
+    // A host whose password is typed each time isn't given a key, or the person's ssh-agent.
+    refused(agent_edit(&agent, &token, set("typed", json!({ "port": prod, "auth": prod_key }))).await, "another host's key");
+    refused(agent_edit(&agent, &token, set("typed", json!({ "auth": { "type": "agent" } }))).await, "ssh-agent");
+    // Its name and tags are still the agent's to change.
+    agent_edit(&agent, &token, set("small", json!({ "tags": ["web"] }))).await.unwrap();
+
+    let s = ok(&agent, "agent_session_open", json!({ "token": token, "host": "small" })).await;
+    let r = ok(&agent, "agent_run", json!({ "token": token, "sessionId": s["sessionId"], "command": "hostname" })).await;
+    assert_eq!(r["stdout"], "SMALL ran: hostname\n");
 }

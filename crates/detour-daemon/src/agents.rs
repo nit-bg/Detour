@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use detour_core::model::{Auth, HostView, Millis, Snippet, Tunnel, TunnelKind, normalize_address, now_ms};
 use detour_core::ssh;
-use detour_core::store::{PERSONAL, Store};
+use detour_core::store::{PERSONAL, Store, logs_in_alone};
 use detour_core::tokens::{AgentToken, HostRef, Reach, Scope, SnippetReach};
 use detour_core::tunnel::TunnelSpec;
 use detour_core::{Error, new_id};
@@ -386,10 +386,11 @@ fn agent_request(s: &Store, t: &AgentToken, vault: &str, host_id: &str) -> Resul
 
 /// An agent's connection never forwards ssh-agent, on the way either: from its host, the
 /// person's keys would reach hosts its token doesn't name. A new server key on the way is
-/// accepted only on a host the token reaches.
+/// accepted only on a host the token reaches, and never where a saved password would be sent:
+/// whoever answered there in its place would have it. (A key signs, and is never sent.)
 fn fenced(s: &Store, t: &AgentToken, vault: &str, mut r: ssh::ConnectRequest) -> ssh::ConnectRequest {
     r.host.forward_agent = false;
-    if !s.token_reaches(t, vault, &r.host.id) {
+    if !s.token_reaches(t, vault, &r.host.id) || r.host.password.is_some() {
         r.trust_fingerprint = ssh::without_accept_new(r.trust_fingerprint);
     }
     if let ssh::Route::Jump(j) = r.route {
@@ -428,8 +429,10 @@ fn same<T: Serialize>(a: &T, b: &T) -> bool {
 /// made, as the edit will be applied to what is saved now:
 /// - every host it changes or removes it reaches now, and every host it changes it still
 ///   reaches after; new hosts only with the whole vault;
-/// - a host a saved password logs in to keeps its address, port, way there, user and login,
-///   and no host moves into a group whose own login holds a password;
+/// - a host with a saved login (a password, a key or ssh-agent) keeps its address, port, way
+///   there, user and login, no other host is given a key or ssh-agent to log in with, and no
+///   host moves into a group with a login of its own: any of these would take the person's login
+///   to a server the token doesn't name;
 /// - ssh-agent forwarding stays as the person set it;
 /// - tunnels only through hosts it reaches, before and after, and no remote tunnel (a port on
 ///   the server that dials from this computer) is added or pointed elsewhere;
@@ -487,7 +490,7 @@ fn check_edit(s: &Store, t: &AgentToken, vault: &str, params: &mut Value) -> Res
                 }
                 let moved = normalize_address(&n.address) != normalize_address(&c.address) || n.port != c.port || n.proxy != c.proxy || n.proxy_id != c.proxy_id;
                 let login = n.user != c.user || n.auth != c.auth;
-                if (moved || login) && s.host_has_saved_login(vault, &n.id) {
+                if (moved || login) && (s.host_has_saved_login(vault, &n.id) || logs_in_alone(&n.auth)) {
                     return Err(refused("savedLogin"));
                 }
                 if n.group != c.group && s.group_has_saved_login(vault, &n.group) {
