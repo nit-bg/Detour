@@ -44,6 +44,16 @@ pub fn without_accept_new(trust: Option<String>) -> Option<String> {
     (!kept.is_empty()).then(|| kept.join(","))
 }
 
+/// A trust list with one yes to `fingerprint` used up: where a server is both the jump host and
+/// the host behind it, the person was asked twice and it is there twice.
+fn without_one(trust: Option<String>, fingerprint: &str) -> Option<String> {
+    let mut kept: Vec<&str> = trust.as_deref().unwrap_or_default().split(',').filter(|f| !f.is_empty()).collect();
+    if let Some(i) = kept.iter().position(|f| *f == fingerprint) {
+        kept.remove(i);
+    }
+    (!kept.is_empty()).then(|| kept.join(","))
+}
+
 fn accepts_new(trust: &Option<String>) -> bool {
     trust.as_deref().is_some_and(|t| t.split(',').any(|f| f == ACCEPT_NEW))
 }
@@ -229,7 +239,7 @@ async fn open(req: &ConnectRequest) -> Result<(client::Handle<Client>, NewKeys, 
     let seen = Arc::new(Mutex::new(None));
     let forwards = Forwards::default();
     let forwarded = host.forward_agent.then(|| Arc::new(Mutex::new(agent::Forwarded::default())));
-    let handler = Client { pinned: pinned.clone(), trust_fingerprint: req.trust_fingerprint.clone(), seen: seen.clone(), forwards: forwards.clone(), agent: forwarded.clone() };
+    let mut handler = Client { pinned: pinned.clone(), trust_fingerprint: req.trust_fingerprint.clone(), seen: seen.clone(), forwards: forwards.clone(), agent: forwarded.clone() };
     let config = Arc::new(client::Config {
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 3,
@@ -260,6 +270,10 @@ async fn open(req: &ConnectRequest) -> Result<(client::Handle<Client>, NewKeys, 
             // connection for others, or the next attempt would reuse it and never report the key.
             if !keys.is_empty() {
                 forget_pooled(&jump);
+            }
+            // A yes to the jump host's key was for that host: it can't show the same key as this one.
+            for k in &keys {
+                handler.trust_fingerprint = without_one(handler.trust_fingerprint.take(), &k.fingerprint);
             }
             new_keys.extend(keys);
             let from = std::net::SocketAddr::from(([127, 0, 0, 1], 0));

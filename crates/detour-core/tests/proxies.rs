@@ -216,6 +216,19 @@ async fn unknown_keys_on_the_way_are_asked_one_by_one_and_all_pinned() {
     assert!(pinned.contains(&first.as_str()) && pinned.contains(&second.as_str()), "{pinned:?}");
 }
 
+/// The jump host forwards the connection to itself: it answers as the host behind it, with its own key.
+#[tokio::test]
+async fn a_yes_to_the_jump_hosts_key_does_not_cover_the_host_behind_it() {
+    let jump = sshd().await;
+    let mut req = request(&jump, false, Route::Jump(Box::new(request(&jump, false, Route::Direct))));
+    let key = jump.known.fingerprint.clone();
+    req.trust_fingerprint = Some(key.clone());
+    assert!(matches!(works(&req).await, Err(Error::HostKeyUnknown { fingerprint, via: None }) if fingerprint == key));
+    // The person said yes to it for that host as well.
+    req.trust_fingerprint = Some(format!("{key},{key}"));
+    works(&req).await.unwrap();
+}
+
 #[tokio::test]
 async fn through_socks5_with_and_without_a_login() {
     let target = sshd().await;
