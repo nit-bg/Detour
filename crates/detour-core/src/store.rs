@@ -2,7 +2,8 @@
 //!
 //! Layout of the data directory:
 //! - `identity.age` — this device's age X25519 identity, encrypted with the
-//!   master password (age scrypt recipient).
+//!   master password (age scrypt recipient). A new one with each change of the master password:
+//!   a copy of the old file and the old password don't open what is written afterwards.
 //! - `vaults/personal.age` — the personal vault as JSON, encrypted to that identity.
 //!
 //! Team vaults will be encrypted to every member's identity the same way.
@@ -192,11 +193,13 @@ impl Store {
         if !self.is_initialized() {
             return Err(Error::NotInitialized);
         }
-        let sealed = std::fs::read(self.dir.join(IDENTITY_FILE))?;
-        let scrypt = crate::scrypt_identity(master_password);
-        let plain = age::decrypt(&scrypt, &sealed).map_err(|_| Error::WrongMasterPassword)?;
-        let text = String::from_utf8(plain).map_err(|_| Error::WrongMasterPassword)?;
-        let identity = age::x25519::Identity::from_str(text.trim()).map_err(|e| Error::Internal { message: e.to_string() })?;
+        // Two of them: changing the master password was cut off, so the vault may be sealed to either.
+        let mut identities = self.read_identities(master_password)?;
+        if identities.len() > 1 {
+            self.reseal(&identities, master_password)?;
+            identities.truncate(1);
+        }
+        let identity = identities.remove(0);
 
         let vault_path = self.dir.join(PERSONAL_FILE);
         let vault = if vault_path.exists() {
@@ -264,18 +267,61 @@ impl Store {
     }
 
     pub fn change_master_password(&mut self, current: &str, new: &str) -> Result<()> {
-        let identity = {
-            let sealed = std::fs::read(self.dir.join(IDENTITY_FILE))?;
-            let scrypt = crate::scrypt_identity(current);
-            let plain = age::decrypt(&scrypt, &sealed).map_err(|_| Error::WrongMasterPassword)?;
-            age::x25519::Identity::from_str(String::from_utf8_lossy(&plain).trim()).map_err(|e| Error::Internal { message: e.to_string() })?
-        };
-        self.write_identity(&identity, new)
+        let before = std::fs::read(self.dir.join(IDENTITY_FILE))?;
+        let mut identities = self.read_identities(current)?;
+        identities.insert(0, age::x25519::Identity::generate());
+        // Both keys first, under the new password: whenever this is cut off, it opens the vault.
+        self.write_identities(&identities, new)?;
+        if let Err(e) = self.reseal(&identities, new) {
+            // The vault is as it was, and so is its password.
+            let _ = write_atomic(&self.dir.join(IDENTITY_FILE), &before);
+            return Err(e);
+        }
+        if let Some(s) = self.state.as_mut() {
+            s.identity = identities.remove(0);
+        }
+        Ok(())
+    }
+
+    /// Seals the vault to the first of `identities` (it opens with one of them) and keeps that one only.
+    fn reseal(&mut self, identities: &[age::x25519::Identity], master_password: &str) -> Result<()> {
+        let (path, to) = (self.dir.join(PERSONAL_FILE), &identities[0]);
+        if path.exists() {
+            let sealed = std::fs::read(&path)?;
+            if age::decrypt(to, &sealed).is_err() {
+                let plain = identities[1..].iter().find_map(|i| age::decrypt(i, &sealed).ok()).ok_or_else(|| Error::Internal { message: "personal vault: no matching key".into() })?;
+                let again = age::encrypt(&to.to_public(), &plain).map_err(|e| Error::Internal { message: e.to_string() })?;
+                write_atomic(&path, &again)?;
+            }
+        }
+        // Caches are sealed to the old key; they are made again.
+        self.cached.clear();
+        for f in std::fs::read_dir(self.dir.join("cache")).into_iter().flatten().flatten() {
+            if f.path().extension().is_some_and(|e| e == "age") {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+        // The vault opens with both keys there too: failing here is not a failed change.
+        let _ = self.write_identity(to, master_password);
+        Ok(())
+    }
+
+    fn read_identities(&self, master_password: &str) -> Result<Vec<age::x25519::Identity>> {
+        let sealed = std::fs::read(self.dir.join(IDENTITY_FILE))?;
+        let plain = age::decrypt(&crate::scrypt_identity(master_password), &sealed).map_err(|_| Error::WrongMasterPassword)?;
+        let text = String::from_utf8(plain).map_err(|_| Error::WrongMasterPassword)?;
+        let all: Vec<_> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(age::x25519::Identity::from_str).collect::<std::result::Result<_, _>>().map_err(|e| Error::Internal { message: e.to_string() })?;
+        if all.is_empty() { Err(Error::Internal { message: "no key in the identity file".into() }) } else { Ok(all) }
     }
 
     fn write_identity(&self, identity: &age::x25519::Identity, master_password: &str) -> Result<()> {
+        self.write_identities(std::slice::from_ref(identity), master_password)
+    }
+
+    fn write_identities(&self, identities: &[age::x25519::Identity], master_password: &str) -> Result<()> {
+        let text = identities.iter().map(|i| i.to_string().expose_secret().to_string()).collect::<Vec<_>>().join("\n");
         let recipient = age::scrypt::Recipient::new(SecretString::from(master_password.to_owned()));
-        let sealed = age::encrypt(&recipient, identity.to_string().expose_secret().as_bytes()).map_err(|e| Error::Internal { message: e.to_string() })?;
+        let sealed = age::encrypt(&recipient, text.as_bytes()).map_err(|e| Error::Internal { message: e.to_string() })?;
         write_atomic(&self.dir.join(IDENTITY_FILE), &sealed)
     }
 
@@ -502,6 +548,12 @@ impl Store {
     }
 }
 
+/// A login that asks this person for no password: a key or ssh-agent. It opens every server that
+/// knows it, wherever a host points.
+pub fn logs_in_alone(auth: &Auth) -> bool {
+    matches!(auth, Auth::Key { .. } | Auth::Agent)
+}
+
 /* ---------- teams ---------- */
 
 impl Store {
@@ -548,12 +600,6 @@ impl Store {
         let read = t.entries_read();
         if self.cached.get(id) == Some(&read) {
             return;
-/// A login that asks this person for no password: a key or ssh-agent. It opens every server that
-/// knows it, wherever a host points.
-pub fn logs_in_alone(auth: &Auth) -> bool {
-    matches!(auth, Auth::Key { .. } | Auth::Agent)
-}
-
         }
         let Ok(s) = self.unlocked() else { return };
         let Ok(plain) = serde_json::to_vec(&t.cache()) else { return };
@@ -2328,10 +2374,41 @@ mod tests {
         let dir = temp_dir();
         let mut s = Store::open(&dir);
         s.create("old").unwrap();
+        s.put(update(vec![host("h1", Auth::Agent)], vec![])).unwrap();
+        let copy = std::fs::read(dir.join(IDENTITY_FILE)).unwrap();
         s.change_master_password("old", "new").unwrap();
+        // Still open, and what it saves now opens after a lock.
+        s.set_host_password("h1", Some("later".into())).unwrap();
         s.lock();
         assert!(s.unlock("old").is_err());
         s.unlock("new").unwrap();
+        assert_eq!(s.view().unwrap().hosts.len(), 1);
+
+        // Someone who kept a copy of the old file and knows the old password opens nothing new.
+        s.lock();
+        std::fs::write(dir.join(IDENTITY_FILE), copy).unwrap();
+        assert!(s.unlock("old").is_err());
+    }
+
+    #[test]
+    fn a_change_of_the_master_password_cut_off_halfway_still_opens() {
+        for resealed in [false, true] {
+            let dir = temp_dir();
+            let mut s = Store::open(&dir);
+            s.create("old").unwrap();
+            s.put(update(vec![host("h1", Auth::Agent)], vec![])).unwrap();
+            let old = s.read_identities("old").unwrap().remove(0);
+            let next = age::x25519::Identity::generate();
+            if resealed {
+                let plain = age::decrypt(&old, &std::fs::read(dir.join(PERSONAL_FILE)).unwrap()).unwrap();
+                std::fs::write(dir.join(PERSONAL_FILE), age::encrypt(&next.to_public(), &plain).unwrap()).unwrap();
+            }
+            s.write_identities(&[next, old], "new").unwrap();
+            s.lock();
+            s.unlock("new").unwrap();
+            assert_eq!(s.view().unwrap().hosts.len(), 1);
+            assert_eq!(s.read_identities("new").unwrap().len(), 1, "finished");
+        }
     }
 }
 
