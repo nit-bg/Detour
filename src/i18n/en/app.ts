@@ -55,7 +55,7 @@ const en = {
     quitEnds: (what: string) => `Will close: ${what}`,
   },
   trustTerminal: {
-    title: "A terminal asks to use Detour",
+    title: "A terminal asks for full access to Detour",
     shell: (shell: string, host: string | null, pid: number) => (host ? `${shell} in ${host} (PID ${pid})` : `${shell} (PID ${pid})`),
     allow: "Allow",
     deny: "Deny",

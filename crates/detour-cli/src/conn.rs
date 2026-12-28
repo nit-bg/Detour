@@ -129,6 +129,18 @@ pub async fn ready(data_dir: &Path) -> Res<Client> {
     Ok(c)
 }
 
+/// A call that takes a secret out of the vault: a terminal that was only allowed in the window
+/// asks for the master password first.
+pub async fn reveal(c: &Client, method: &str, params: Value) -> Result<Value, Fail> {
+    match c.call(method, params.clone()).await {
+        Err(e) if e["kind"] == "needMasterPassword" => {
+            unlock_with_password(c).await?;
+            Ok(c.call(method, params).await?)
+        }
+        r => Ok(r?),
+    }
+}
+
 async fn unlock_with_password(c: &Client) -> Res<()> {
     for attempt in 0..3 {
         let pw = secret(t().master_password)?;

@@ -56,7 +56,7 @@ const uk: typeof en = {
     quitEnds: (what: string) => `Закриються: ${what}`,
   },
   trustTerminal: {
-    title: "Термінал просить доступ до Detour",
+    title: "Термінал просить повний доступ до Detour",
     shell: (shell: string, host: string | null, pid: number) => (host ? `${shell} на ${host} (PID ${pid})` : `${shell} (PID ${pid})`),
     allow: "Дозволити",
     deny: "Відхилити",

@@ -64,6 +64,8 @@ struct Conn {
     kind: ClientKind,
     /// May do what the person can (see `trust`).
     trusted: bool,
+    /// The master password was typed in its terminal (see `rpc::REVEALS`).
+    proved: bool,
     peer: trust::Peer,
     out: mpsc::UnboundedSender<Frame>,
 }
@@ -146,15 +148,22 @@ impl Core {
         matches!(self.trust, Trust::Everyone) || self.conns.lock().unwrap().get(&conn).is_some_and(|c| c.trusted)
     }
 
-    /// A connection proved it is the person (master password, "Allow"): it and its terminal are trusted.
-    pub(crate) fn trust_conn(&self, conn: u64) {
+    /// May this connection take secrets out of the vault: the window, or a terminal the master
+    /// password was typed in ("Allow" alone isn't enough).
+    pub(crate) fn may_reveal(&self, conn: u64) -> bool {
+        matches!(self.trust, Trust::Everyone) || self.conns.lock().unwrap().get(&conn).is_some_and(|c| c.trusted && (c.kind == ClientKind::Desktop || c.proved))
+    }
+
+    /// A connection is the person's (master password: `proved`, or "Allow"): it and its terminal are trusted.
+    pub(crate) fn trust_conn(&self, conn: u64, proved: bool) {
         if let Some(c) = self.conns.lock().unwrap().get_mut(&conn) {
             c.trusted = true;
+            c.proved |= proved;
             // Only the command line is in a terminal: the window's parent is not one to trust.
             if c.kind == ClientKind::Cli
                 && let Some(t) = &c.peer.terminal
             {
-                self.grants.grant(t);
+                self.grants.grant(t, proved);
             }
         }
     }
@@ -221,6 +230,7 @@ impl Core {
         self.grants.clear();
         for c in self.conns.lock().unwrap().values_mut().filter(|c| c.kind != ClientKind::Desktop) {
             c.trusted = false;
+            c.proved = false;
         }
     }
 }
@@ -335,7 +345,7 @@ impl Embedded {
         background::spawn(core.clone());
         let id = core.next_conn.fetch_add(1, Ordering::Relaxed);
         let (out, mut rx) = mpsc::unbounded_channel::<Frame>();
-        core.conns.lock().unwrap().insert(id, Conn { kind: ClientKind::Desktop, trusted: true, peer: trust::Peer::default(), out: out.clone() });
+        core.conns.lock().unwrap().insert(id, Conn { kind: ClientKind::Desktop, trusted: true, proved: false, peer: trust::Peer::default(), out: out.clone() });
         tokio::spawn(async move {
             while let Some(frame) = rx.recv().await {
                 deliver(frame);
@@ -394,7 +404,7 @@ async fn serve_conn(core: Arc<Core>, stream: detour_ipc::Stream) {
     let stream = Arc::new(stream);
     let id = core.next_conn.fetch_add(1, Ordering::Relaxed);
     let (out, mut out_rx) = mpsc::unbounded_channel::<Frame>();
-    core.conns.lock().unwrap().insert(id, Conn { kind: ClientKind::Desktop, trusted: false, peer, out: out.clone() });
+    core.conns.lock().unwrap().insert(id, Conn { kind: ClientKind::Desktop, trusted: false, proved: false, peer, out: out.clone() });
 
     let writer = stream.clone();
     let write_task = tokio::spawn(async move {
@@ -430,6 +440,7 @@ async fn serve_conn(core: Arc<Core>, stream: detour_ipc::Stream) {
                     ClientKind::Cli => c.peer.terminal.as_ref().is_some_and(|t| core.grants.holds(t)),
                     ClientKind::Mcp => false,
                 };
+                c.proved = kind == ClientKind::Cli && c.peer.terminal.as_ref().is_some_and(|t| core.grants.proved(t));
             }
         }
         let (core, out) = (core.clone(), out.clone());
@@ -463,7 +474,7 @@ mod tests {
         let core = Core::new(dir, Trust::App(None));
         let (out, _rx) = mpsc::unbounded_channel();
         let id = core.next_conn.fetch_add(1, Ordering::Relaxed);
-        core.conns.lock().unwrap().insert(id, Conn { kind: ClientKind::Cli, trusted, peer: trust::Peer::default(), out: out.clone() });
+        core.conns.lock().unwrap().insert(id, Conn { kind: ClientKind::Cli, trusted, proved: false, peer: trust::Peer::default(), out: out.clone() });
         (core, Ctx { id, out })
     }
 

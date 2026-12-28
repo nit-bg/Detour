@@ -5,7 +5,7 @@ use std::io::{IsTerminal, Read, Write};
 use detour_ipc::{Client, StreamItem};
 use serde_json::{Value, json};
 
-use crate::conn::{Fail, Res, confirm, fail, secret};
+use crate::conn::{Fail, Res, confirm, fail, reveal, secret};
 use crate::i18n::t;
 
 pub const PERSONAL: &str = "personal";
@@ -923,7 +923,7 @@ pub async fn host_export(ctx: &Ctx, names: Vec<String>, out: Option<std::path::P
     if let Some(dir) = &key_dir {
         std::fs::create_dir_all(dir).map_err(|e| Fail(e.to_string()))?;
     }
-    let r = ctx.c.call("hosts_export", json!({ "vaultId": ctx.vault, "hostIds": ids, "keyDir": key_dir })).await?;
+    let r = reveal(&ctx.c, "hosts_export", json!({ "vaultId": ctx.vault, "hostIds": ids, "keyDir": key_dir })).await?;
     let config = s(&r["config"]);
     match out {
         Some(path) => {
@@ -979,7 +979,7 @@ pub async fn host_export_file(ctx: &Ctx, names: Vec<String>, file: &std::path::P
     let include = json!({ "passwords": !out.no_passwords, "keys": !out.no_keys, "proxies": !out.no_proxies, "knownHosts": !out.no_known_hosts, "groups": !out.no_groups });
     let password = new_file_password()?;
     let path = std::path::absolute(file).unwrap_or(file.to_path_buf()).display().to_string();
-    let r = ctx.c.call("hosts_file_export", json!({ "vaultId": ctx.vault, "hostIds": ids, "include": include, "password": password, "path": path })).await?;
+    let r = reveal(&ctx.c, "hosts_file_export", json!({ "vaultId": ctx.vault, "hostIds": ids, "include": include, "password": password, "path": path })).await?;
     if ctx.json {
         print_json(&r);
         return Ok(());
@@ -1364,7 +1364,7 @@ pub async fn proxy_check(ctx: &Ctx, name: &str) -> Res<()> {
 pub async fn proxy_export(ctx: &Ctx, name: &str) -> Res<()> {
     let d = data(ctx).await?;
     let p = find(&d["proxies"], name, "name", t().unknown_proxy)?;
-    let r = ctx.c.call("proxy_export", json!({ "vaultId": ctx.vault, "proxyId": p["id"] })).await?;
+    let r = reveal(&ctx.c, "proxy_export", json!({ "vaultId": ctx.vault, "proxyId": p["id"] })).await?;
     println!("{}", s(&r["text"]).trim_end());
     Ok(())
 }
@@ -1512,7 +1512,7 @@ pub async fn key_import(ctx: &Ctx, file: &std::path::Path, name: Option<String>)
 pub async fn key_export(ctx: &Ctx, name: &str, out: Option<std::path::PathBuf>) -> Res<()> {
     let d = data(ctx).await?;
     let k = find(&d["keys"], name, "name", t().unknown_key)?;
-    let text = s(&ctx.c.call("key_export", json!({ "vaultId": ctx.vault, "keyId": k["id"], "passphrase": null })).await?);
+    let text = s(&reveal(&ctx.c, "key_export", json!({ "vaultId": ctx.vault, "keyId": k["id"], "passphrase": null })).await?);
     match out {
         Some(dir_or_file) => {
             let (dir, file) = if dir_or_file.is_dir() { (dir_or_file.clone(), detour_core::export::key_file_name(&s(&k["name"]))) } else { (dir_or_file.parent().map(|p| p.to_path_buf()).unwrap_or_default(), dir_or_file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()) };

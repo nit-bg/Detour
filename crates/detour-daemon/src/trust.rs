@@ -2,7 +2,9 @@
 //!
 //! Any program of this user can reach the socket, an agent with a shell included.
 //! So the command line works only in a terminal the person trusted: by "Allow" in
-//! the window, or by typing the master password there. The core finds the terminal
+//! the window, or by typing the master password there. "Allow" doesn't take out what the vault
+//! keeps: showing or exporting a password or key also needs the master password typed there
+//! (`rpc::REVEALS`). The core finds the terminal
 //! itself, from the process on the other end of the socket (its parent is the shell),
 //! so a program can't claim to be another terminal. The window is trusted when it is
 //! the app's own program. Agents get tokens instead (see `agents`).
@@ -137,16 +139,28 @@ pub fn is_app(exe: &Path, app: Option<&Path>) -> bool {
 
 /// Terminals trusted until a moment.
 #[derive(Default)]
-pub struct Grants(Mutex<HashMap<String, Instant>>);
+pub struct Grants(Mutex<HashMap<String, Grant>>);
+
+struct Grant {
+    until: Instant,
+    /// The master password was typed there.
+    proved: bool,
+}
 
 impl Grants {
-    pub fn grant(&self, t: &Terminal) {
-        self.0.lock().unwrap().insert(t.key.clone(), Instant::now() + GRANT);
+    /// Trusts a terminal; one that proved to be the person's stays so.
+    pub fn grant(&self, t: &Terminal, proved: bool) {
+        let proved = proved || self.proved(t);
+        self.0.lock().unwrap().insert(t.key.clone(), Grant { until: Instant::now() + GRANT, proved });
+    }
+
+    pub fn proved(&self, t: &Terminal) -> bool {
+        self.0.lock().unwrap().get(&t.key).is_some_and(|g| g.proved && g.until > Instant::now())
     }
 
     pub fn holds(&self, t: &Terminal) -> bool {
         let mut g = self.0.lock().unwrap();
-        g.retain(|_, until| *until > Instant::now());
+        g.retain(|_, g| g.until > Instant::now());
         g.contains_key(&t.key)
     }
 

@@ -79,6 +79,11 @@ pub(crate) const READ_ONLY: &[&str] = &[
 /// What a client may call before it is trusted: enough to become trusted.
 const OPEN: &[&str] = &["hello", "core_info", "vault_status", "vault_create", "vault_unlock", "trust_request", "trust_with_password"];
 
+/// What takes a secret out of the vault: a password, a private key, or what opens the synced
+/// vault. (`hosts_export` does when it saves the keys too.) A terminal that was only allowed in
+/// the window is asked for the master password first.
+const REVEALS: &[&str] = &["host_password", "key_export", "proxy_export", "hosts_file_export", "sync_recovery_key", "sync_add_device"];
+
 /// How long a terminal waits for "Allow" in the window.
 const ASK_FOR: std::time::Duration = std::time::Duration::from_secs(120);
 /// At most this many terminals ask at once, and at most this many times a minute: the window
@@ -113,6 +118,10 @@ pub(crate) async fn call(core: &Arc<Core>, ctx: &Ctx, method: &str, p: Value) ->
     }
     if !OPEN.contains(&method) && !core.is_trusted(ctx.id) {
         return Err(json!({ "kind": "notTrusted", "window": core.has_window() }));
+    }
+    let reveals = REVEALS.contains(&method) || method == "hosts_export" && p["keyDir"].is_string();
+    if reveals && !core.may_reveal(ctx.id) {
+        return Err(json!({ "kind": "needMasterPassword" }));
     }
     let result = dispatch(core, ctx, method, p).await;
     // Only what the person does counts as use for auto-lock: a change they make, or the window
@@ -236,7 +245,7 @@ pub(crate) async fn dispatch(core: &Arc<Core>, ctx: &Ctx, method: &str, p: Value
             s.create(&a.master_password).map_err(err)?;
             let view = ok(s.view());
             drop(s);
-            core.trust_conn(ctx.id);
+            core.trust_conn(ctx.id, true);
             core.emit("unlocked", Value::Null);
             view
         }
@@ -247,13 +256,13 @@ pub(crate) async fn dispatch(core: &Arc<Core>, ctx: &Ctx, method: &str, p: Value
             if !s.is_unlocked() {
                 s.unlock(&a.master_password).map_err(err)?;
                 drop(s);
-                core.trust_conn(ctx.id);
+                core.trust_conn(ctx.id, true);
                 core.emit("unlocked", Value::Null);
                 return ok(store.lock().map_err(poisoned)?.view());
             }
             if !core.is_trusted(ctx.id) {
                 s.check_master_password(&a.master_password).map_err(err)?;
-                core.trust_conn(ctx.id);
+                core.trust_conn(ctx.id, true);
             }
             ok(s.view())
         }
@@ -287,7 +296,7 @@ pub(crate) async fn dispatch(core: &Arc<Core>, ctx: &Ctx, method: &str, p: Value
             core.emit("trust.answered", json!({ "id": ctx.id }));
             match answer {
                 Ok(Ok(true)) => {
-                    core.trust_conn(ctx.id);
+                    core.trust_conn(ctx.id, false);
                     Ok(Value::Null)
                 }
                 Ok(_) => Err(json!({ "kind": "denied" })),
@@ -311,7 +320,7 @@ pub(crate) async fn dispatch(core: &Arc<Core>, ctx: &Ctx, method: &str, p: Value
                 drop(s);
                 core.emit("unlocked", Value::Null);
             }
-            core.trust_conn(ctx.id);
+            core.trust_conn(ctx.id, true);
             Ok(Value::Null)
         }
         "vault_lock" => {

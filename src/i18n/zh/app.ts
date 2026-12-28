@@ -56,7 +56,7 @@ const zh: typeof en = {
     quitEnds: (what: string) => `将关闭：${what}`,
   },
   trustTerminal: {
-    title: "有终端请求使用 Detour",
+    title: "有终端请求完全访问 Detour",
     shell: (shell: string, host: string | null, pid: number) => (host ? `${host} 中的 ${shell}（PID ${pid}）` : `${shell}（PID ${pid}）`),
     allow: "允许",
     deny: "拒绝",

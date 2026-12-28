@@ -86,6 +86,30 @@ async fn the_window_allows_a_terminal() {
     window.call("trust_answer", json!({ "id": ev.data["id"], "allow": true })).await.unwrap();
     assert_eq!(kind(asking.await.unwrap()), "ok");
     assert_eq!(kind(cli.call("vault_get", json!({})).await), "ok");
+
+    // "Allow" lets it use the vault, not take secrets out of it: that needs the master password.
+    let reveals = [
+        ("host_password", json!({ "vaultId": "personal", "hostId": "x", "own": false })),
+        ("key_export", json!({ "vaultId": "personal", "keyId": "x" })),
+        ("proxy_export", json!({ "vaultId": "personal", "proxyId": "x" })),
+        ("hosts_export", json!({ "vaultId": "personal", "keyDir": "x" })),
+        ("hosts_file_export", json!({})),
+        ("sync_recovery_key", json!({})),
+        ("sync_add_device", json!({})),
+    ];
+    for (method, params) in &reveals {
+        assert_eq!(kind(cli.call(method, params.clone()).await), "needMasterPassword", "{method}");
+    }
+    assert_eq!(kind(cli.call("hosts_export", json!({ "vaultId": "personal" })).await), "ok");
+    // The next command in that terminal is asked too; once it was typed, none is.
+    let again = hello(&socket, "cli").await;
+    assert_eq!(kind(again.call("sync_recovery_key", json!({})).await), "needMasterPassword");
+    assert_eq!(kind(again.call("trust_with_password", json!({ "masterPassword": "nope" })).await), "wrongMasterPassword");
+    assert_eq!(kind(again.call("sync_recovery_key", json!({})).await), "needMasterPassword");
+    assert_eq!(kind(again.call("trust_with_password", json!({ "masterPassword": "master" })).await), "ok");
+    assert_eq!(kind(hello(&socket, "cli").await.call("sync_recovery_key", json!({})).await), "ok");
+    // The window shows them as before.
+    assert_eq!(kind(window.call("sync_recovery_key", json!({})).await), "ok");
 }
 
 #[tokio::test]

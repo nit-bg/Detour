@@ -15,7 +15,7 @@ use detour_ipc::Client;
 use serde_json::{Value, json};
 
 use crate::cmds::Ctx;
-use crate::conn::{Fail, Res, confirm, fail, line, secret};
+use crate::conn::{Fail, Res, confirm, fail, line, reveal, secret};
 use crate::i18n::{error_text, t};
 
 // How Detour logs in to a Git repository, as given on the command line (texts in i18n).
@@ -303,7 +303,7 @@ pub async fn sync_enable(ctx: &Ctx, arg: &str, login: &GitLogin) -> Res<()> {
         Place::Drive(d) => ctx.c.call("sync_enable_drive", json!({ "drive": d })).await?,
     };
     eprintln!("{}", t().sync_enabled);
-    print_recovery(&s(&ctx.c.call("sync_recovery_key", json!({})).await?));
+    print_recovery(&s(&reveal(&ctx.c, "sync_recovery_key", json!({})).await?));
     Ok(())
 }
 
@@ -345,7 +345,7 @@ pub async fn sync_add_device(ctx: &Ctx) -> Res<()> {
     if status["enabled"] != true {
         return fail(t().sync_off);
     }
-    let pairing = ctx.c.call("sync_add_device", json!({})).await?;
+    let pairing = reveal(&ctx.c, "sync_add_device", json!({})).await?;
     let code = s(&pairing["code"]);
     println!("{}\n\n    {code}\n", t().device_code);
     eprintln!("{}\n    detour sync join {} --code {code}", t().device_code_use, s(&status["location"]));
@@ -353,7 +353,7 @@ pub async fn sync_add_device(ctx: &Ctx) -> Res<()> {
 }
 
 pub async fn sync_recovery_key(ctx: &Ctx) -> Res<()> {
-    print_recovery(&s(&ctx.c.call("sync_recovery_key", json!({})).await?));
+    print_recovery(&s(&reveal(&ctx.c, "sync_recovery_key", json!({})).await?));
     Ok(())
 }
 
