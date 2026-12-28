@@ -42,7 +42,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc2NTg4NzU5Njk2RDBCODMKUldTREMyMXBXWWRZZGdYWUsrakJEbnEwOFVtZ0FSTVdRaWsxN3FFTUE1RTYxeGlBQVhZbDZRMEYK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlDODJGQTQxMUFDMDYxRTAKUldUZ1ljQWFRZnFDbkhCUUp2Wks3RzVMVkRZcDFMc2Nra1dvSXFlNEFuS2xQc3M0OEJobmFYL1QK",
       "endpoints": [
         "https://github.com/nit-bg/Detour/releases/latest/download/latest.json"
       ]
