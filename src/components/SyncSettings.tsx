@@ -361,7 +361,7 @@ function RecoveryDialog({ onClose }: { onClose: () => void }) {
       <div className="modal-text">{t.recoveryHint}</div>
       <div className="recovery-box mono">{key || "…"}</div>
       <div className="row-buttons">
-        <Button type="button" icon={Copy} disabled={!key} onClick={async () => { if (await copyText(key)) toast({ text: t.keyCopied, tone: "success" }); }}>{all.common.copy}</Button>
+        <Button type="button" icon={Copy} disabled={!key} onClick={async () => { if (await api.clipboardWriteSecret(key)) toast({ text: t.keyCopied, tone: "success" }); }}>{all.common.copy}</Button>
         <Button
           type="button"
           icon={Download}

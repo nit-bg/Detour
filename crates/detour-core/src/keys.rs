@@ -177,6 +177,18 @@ pub fn save_file(dir: &std::path::Path, name: &str, contents: &str) -> Result<st
 /// a private key: what the folder would pass on is dropped.
 #[cfg(windows)]
 pub(crate) fn owner_only(path: &std::path::Path) -> Result<()> {
+    only_for(path, |me| format!("D:P(A;;FA;;;{me})(A;;FA;;;SY)"))
+}
+
+/// The same for a folder and what is in it, now and later. Administrators keep their access: they
+/// could take it back anyway, and backups run as them.
+#[cfg(windows)]
+pub(crate) fn owner_only_folder(path: &std::path::Path) -> Result<()> {
+    only_for(path, |me| format!("D:P(A;OICI;FA;;;{me})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"))
+}
+
+#[cfg(windows)]
+fn only_for(path: &std::path::Path, access: impl Fn(&str) -> String) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
     use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW};
@@ -204,7 +216,7 @@ pub(crate) fn owner_only(path: &std::path::Path) -> Result<()> {
         }
         let sid = String::from_utf16_lossy(std::slice::from_raw_parts(sid_text, (0..).take_while(|&i| *sid_text.add(i) != 0).count()));
         LocalFree(sid_text.cast());
-        let sddl: Vec<u16> = format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)").encode_utf16().chain([0]).collect();
+        let sddl: Vec<u16> = access(&sid).encode_utf16().chain([0]).collect();
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut()) == 0 {
             return Err(fail("security descriptor"));

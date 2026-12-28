@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bot, Check, ChevronDown, ChevronUp, Loader2, Plus, Search, TriangleAlert } from "lucide-react";
 import { api, errorText, type AgentReach, type AgentRequest, type AgentSnippet, type AgentSnippetReach, type AgentRun, type McpClient, type AgentScope, type AgentToken, type AgentTtl } from "../lib/api";
-import { copyText, formatAgo, useStore } from "../lib/store";
+import { formatAgo, useStore } from "../lib/store";
 import { listGroups } from "../lib/groups";
 import type { Workspace } from "../lib/types";
 import { Button, Checkbox, Field, Modal, Segmented, useSettled } from "./ui";
@@ -48,7 +48,7 @@ function AccessDialog({ request, onDone }: { request: Extract<AgentRequest, { ty
         toast({
           text: t.access.granted(marked(request.agent)),
           tone: "success",
-          action: { label: t.access.copyToken, run: () => void copyText(got.token).then((ok) => ok && toast({ text: t.access.tokenCopied, tone: "success" })) },
+          action: { label: t.access.copyToken, run: () => void api.clipboardWriteSecret(got.token).then((ok) => ok && toast({ text: t.access.tokenCopied, tone: "success" })) },
         });
       }
     } catch (e) {
@@ -563,7 +563,7 @@ function RuleDialog({ token, onClose, onSaved }: { token: AgentToken | null; onC
   });
   const [snippetPicks, setSnippetPicks] = useState<Picks>(() => new Set([...(token?.snippets ?? []).map((r) => (r.type === "all" ? "all" : r.type === "vault" ? `v|${r.vaultId}` : `s|${r.vaultId}|${r.id}`))]));
   const [scopes, setScopes] = useState<Set<AgentScope>>(() => new Set(token?.scopes ?? ["exec", "hostkeys:new"]));
-  const [ttl, setTtl] = useState<AgentTtl | null>(token ? null : "never");
+  const [ttl, setTtl] = useState<AgentTtl | null>(token ? null : "7d");
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const { reach, hosts } = accessOf(picks);
@@ -596,7 +596,7 @@ function RuleDialog({ token, onClose, onSaved }: { token: AgentToken | null; onC
         toast({ text: t.rule.given(agent), tone: "success" });
       } else if (got.token) {
         const secret = got.token;
-        toast({ text: t.rule.givenCopy(agent), tone: "success", action: { label: t.access.copyToken, run: () => void copyText(secret).then((ok) => ok && toast({ text: t.access.tokenCopied, tone: "success" })) } });
+        toast({ text: t.rule.givenCopy(agent), tone: "success", action: { label: t.access.copyToken, run: () => void api.clipboardWriteSecret(secret).then((ok) => ok && toast({ text: t.access.tokenCopied, tone: "success" })) } });
       }
       onSaved();
     } catch (e) {

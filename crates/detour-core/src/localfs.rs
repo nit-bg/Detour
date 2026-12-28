@@ -7,8 +7,9 @@ use std::path::Path;
 use crate::Result;
 
 /// Creates `dir` (and what is missing above it), readable only by this user (0700 on Unix;
-/// on Windows a user's own folders already are). One that is already there and belongs to
-/// this user loses what group and others could do in it.
+/// on Windows by this user, the system and administrators, whatever the folder above passes on:
+/// other programs add groups of their own to a user's folders). One that is already there and
+/// belongs to this user loses what group and others could do in it.
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -29,7 +30,13 @@ pub fn private_dir(dir: &Path) -> std::io::Result<()> {
         Ok(())
     }
     #[cfg(not(unix))]
-    std::fs::create_dir_all(dir)
+    {
+        std::fs::create_dir_all(dir)?;
+        // A drive without permissions (FAT) has none to set, and the folder is used all the same.
+        #[cfg(windows)]
+        let _ = crate::keys::owner_only_folder(dir);
+        Ok(())
+    }
 }
 
 /// Creates a new folder only this user may enter; fails if something is there already.
@@ -105,6 +112,27 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "keep");
         assert!(!std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_data_folder_takes_nobody_else_from_the_folder_above() {
+        let above = temp();
+        let dir = above.join("data");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("identity.age"), "x").unwrap();
+        let icacls = |args: &[&std::ffi::OsStr]| String::from_utf8_lossy(&std::process::Command::new("icacls").args(args).output().unwrap().stdout).to_string();
+        // Everyone (S-1-1-0) may read what is in the folder above.
+        icacls(&[above.as_os_str(), "/grant".as_ref(), "*S-1-1-0:(OI)(CI)R".as_ref()]);
+        let entries = |p: &Path| icacls(&[p.as_os_str()]).lines().filter(|l| l.contains(":(")).count();
+        let file = dir.join("identity.age");
+        let before = entries(&file);
+        private_dir(&dir).unwrap();
+        assert_eq!((entries(&dir), entries(&file)), (3, 3), "this user, the system, administrators (was {before})");
+        std::fs::write(&file, "still writable").unwrap();
+        std::fs::write(dir.join("later"), "x").unwrap();
+        assert_eq!(entries(&dir.join("later")), 3);
+        std::fs::remove_dir_all(above).unwrap();
     }
 
     #[cfg(unix)]

@@ -529,7 +529,7 @@ export function CreateTeamDialog({ onClose, onDone }: { onClose: () => void; onD
       <div className="modal-text">{t.teams.create.recoveryHint}</div>
       <div className="recovery-box mono">{recovery}</div>
       <div className="row-buttons">
-        <Button type="button" icon={Copy} onClick={async () => { if (await copyText(recovery)) { toast({ text: t.teams.create.keyCopied, tone: "success" }); } }}>{t.common.copy}</Button>
+        <Button type="button" icon={Copy} onClick={async () => { if (await api.clipboardWriteSecret(recovery)) { toast({ text: t.teams.create.keyCopied, tone: "success" }); } }}>{t.common.copy}</Button>
         <Button
           type="button"
           icon={Download}

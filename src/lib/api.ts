@@ -1233,6 +1233,12 @@ export const api = {
       return "";
     }
   },
+  /** Copies a password or key, and takes it off the clipboard after a minute if it is still there. */
+  async clipboardWriteSecret(text: string): Promise<boolean> {
+    if (!(await api.clipboardWrite(text))) return false;
+    setTimeout(async () => (await api.clipboardRead()) === text && void api.clipboardWrite(""), 60_000);
+    return true;
+  },
   async clipboardWrite(text: string): Promise<boolean> {
     try {
       if (real) await writeText(text);

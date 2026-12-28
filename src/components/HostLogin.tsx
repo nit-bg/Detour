@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { Copy, Eye, EyeOff } from "lucide-react";
 import { api, errorText } from "../lib/api";
-import { copyText, useStore } from "../lib/store";
+import { useStore } from "../lib/store";
 import { atLeast } from "../lib/teams";
 import { tr, useT } from "../i18n";
 import type { Auth, Host } from "../lib/types";
@@ -39,7 +39,7 @@ export function SavedPassword({ host, own = false }: { host: Host; own?: boolean
 
   const copy = async () => {
     const pw = await load();
-    if (pw !== null) toast((await copyText(pw)) ? { text: tr().terminal.login.passwordCopied, tone: "success" } : { text: tr().common.copyFailed, tone: "error" });
+    if (pw !== null) toast((await api.clipboardWriteSecret(pw)) ? { text: tr().terminal.login.passwordCopied, tone: "success" } : { text: tr().common.copyFailed, tone: "error" });
   };
 
   return (

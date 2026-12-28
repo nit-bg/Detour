@@ -89,7 +89,7 @@ export function ProxiesView() {
   const copy = async (p: SavedProxy) => {
     try {
       const { text } = await api.proxyExport(p);
-      toast((await api.clipboardWrite(text)) ? { text: tx.proxies.copied, tone: "success" } : { text: tx.common.copyFailed, tone: "error" });
+      toast((await api.clipboardWriteSecret(text)) ? { text: tx.proxies.copied, tone: "success" } : { text: tx.common.copyFailed, tone: "error" });
     } catch (e) {
       toast({ text: errorText(e), tone: "error" });
     }

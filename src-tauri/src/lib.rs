@@ -407,16 +407,23 @@ fn edit_base() -> Result<PathBuf> {
 
 /// How long a copy left behind (the app closed while it was edited) is kept.
 const EDIT_COPIES_KEPT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+/// The same when Detour starts: nothing is being edited yet, so a day is enough to get back what
+/// was not sent.
+const EDIT_COPIES_KEPT_AT_START: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+fn drop_old_edit_copies(base: &std::path::Path, kept: std::time::Duration) {
+    for old in std::fs::read_dir(base).into_iter().flatten().flatten() {
+        if old.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > kept)) {
+            let _ = std::fs::remove_dir_all(old.path());
+        }
+    }
+}
 
 /// A fresh place for the copy of a server's file being edited, in a folder of its own.
 #[tauri::command]
 fn edit_copy_path(name: String) -> Result<String> {
     let base = edit_base()?;
-    for old in std::fs::read_dir(&base)?.flatten() {
-        if old.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > EDIT_COPIES_KEPT)) {
-            let _ = std::fs::remove_dir_all(old.path());
-        }
-    }
+    drop_old_edit_copies(&base, EDIT_COPIES_KEPT);
     let dir = base.join(detour_core::new_id());
     detour_core::localfs::new_private_dir(&dir)?;
     Ok(dir.join(detour_core::untrusted::plain_name_from(&name)).display().to_string())
@@ -876,6 +883,12 @@ pub fn run() {
             let webview = tauri::webview_version().unwrap_or_else(|_| "unknown".into());
             let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
             detour_core::logfile::start(&data_dir(), "app", &format!("Detour window {} started ({os}, webview {webview})", detour_core::VERSION));
+            // A Detour with a vault folder of its own may run beside one that is editing.
+            if std::env::var_os("DETOUR_DATA_DIR").is_none()
+                && let Ok(base) = edit_base()
+            {
+                drop_old_edit_copies(&base, EDIT_COPIES_KEPT_AT_START);
+            }
             // The window is made here, not from the config: a vault folder of its own (a test vault,
             // a portable copy) runs beside the installed Detour, and two webviews sharing one data
             // folder but started differently fail to start (WebView2 0x8007139F).
