@@ -95,6 +95,7 @@ const uk: typeof en = {
     portBusy: (port: number) => `Порт ${port} зайнятий іншою програмою`,
     forwardRefused: (port: number) => `Сервер не дозволяє відкрити порт ${port}`,
     fileExists: "Файл із такою назвою вже існує",
+    folderExists: "Папка з такою назвою вже існує",
     cancelled: "Скасовано",
     jumpNeedsLogin: "Для проміжного хоста потрібен збережений пароль",
     jumpLoop: "Хости підключаються один через одного по колу",

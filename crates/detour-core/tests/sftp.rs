@@ -30,6 +30,8 @@ struct Sshd {
     program: PathBuf,
     /// The directory sftp-server starts in: the client's home.
     root: PathBuf,
+    /// Options for sftp-server.
+    args: Vec<&'static str>,
     stdin: Arc<Mutex<HashMap<ChannelId, Arc<tokio::sync::Mutex<ChildStdin>>>>>,
 }
 
@@ -58,6 +60,7 @@ impl server::Handler for Sshd {
             return Ok(());
         }
         let mut child = tokio::process::Command::new(&self.program)
+            .args(&self.args)
             .current_dir(&self.root)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -101,13 +104,17 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 /// An SSH server whose SFTP home is a fresh local directory, and a request to log in to it.
 async fn server() -> Option<(PathBuf, ConnectRequest)> {
+    server_with(vec![]).await
+}
+
+async fn server_with(args: Vec<&'static str>) -> Option<(PathBuf, ConnectRequest)> {
     let program = sftp_server()?;
     let root = temp_dir("root");
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     let config = Arc::new(server::Config { keys: vec![key.clone()], ..Default::default() });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let mut srv = Sshd { program, root: root.clone(), stdin: Default::default() };
+    let mut srv = Sshd { program, root: root.clone(), args, stdin: Default::default() };
     tokio::spawn(async move {
         let _ = srv.run_on_socket(config, &listener).await;
     });
@@ -362,4 +369,109 @@ async fn an_upload_leaves_files_it_did_not_make() {
     files.upload(&id, &local.join("notes.txt"), &join(&home, "notes.txt"), false, 4, "up", |_, _| {}).await.unwrap();
     assert_eq!(std::fs::read(root.join("notes.txt")).unwrap(), b"new");
     assert_eq!(std::fs::read(root.join("notes.txt.part")).unwrap(), b"mine");
+}
+
+#[tokio::test]
+async fn a_file_never_replaces_a_folder_nor_a_folder_a_file() {
+    let Some((root, req)) = server().await else { return };
+    std::fs::create_dir_all(root.join("html/data")).unwrap();
+    std::fs::write(root.join("html/data/a.txt"), b"keep").unwrap();
+    std::fs::write(root.join("site"), b"keep").unwrap();
+    let files = Files::new();
+    let (id, home, _) = files.open(&req).await.unwrap();
+    let local = temp_dir("local");
+    std::fs::write(local.join("robots.txt"), b"new").unwrap();
+    for to in ["html", "html/"] {
+        let e = files.upload(&id, &local.join("robots.txt"), &join(&home, to), true, 4, "f", |_, _| {}).await.unwrap_err();
+        assert!(e.to_string().ends_with("is a folder"), "{e}");
+    }
+    assert!(files.upload(&id, &local_site(&local), &join(&home, "site"), true, 4, "d", |_, _| {}).await.is_err());
+    assert_eq!(std::fs::read(root.join("html/data/a.txt")).unwrap(), b"keep");
+    assert_eq!(std::fs::read(root.join("site")).unwrap(), b"keep");
+    assert!(no_parts(&root) && no_parts(&root.join("html")));
+}
+
+/// Servers without OpenSSH's `posix-rename`: what was there is moved aside, not deleted first.
+#[tokio::test]
+async fn a_file_is_replaced_where_the_server_cannot_rename_over_it() {
+    let Some((root, req)) = server_with(vec!["-P", "posix-rename"]).await else { return };
+    std::fs::write(root.join("notes.txt"), b"old").unwrap();
+    let files = Files::new();
+    let (id, home, _) = files.open(&req).await.unwrap();
+    let local = temp_dir("local").join("notes.txt");
+    std::fs::write(&local, b"new").unwrap();
+    files.upload(&id, &local, &join(&home, "notes.txt"), true, 4, "up", |_, _| {}).await.unwrap();
+    assert_eq!(std::fs::read(root.join("notes.txt")).unwrap(), b"new");
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "nothing left beside it");
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_renamed_stays_as_it_was() {
+    let Some((root, req)) = server_with(vec!["-P", "posix-rename,rename"]).await else { return };
+    std::fs::write(root.join("sshd_config"), b"old").unwrap();
+    let files = Files::new();
+    let (id, home, _) = files.open(&req).await.unwrap();
+    let local = temp_dir("local").join("sshd_config");
+    std::fs::write(&local, b"new").unwrap();
+    assert!(files.upload(&id, &local, &join(&home, "sshd_config"), true, 4, "up", |_, _| {}).await.is_err());
+    assert_eq!(std::fs::read(root.join("sshd_config")).unwrap(), b"old");
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "nothing left beside it");
+}
+
+/// A login that may not give the new file the old one's owner and rights writes into the old one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_is_written_into_where_its_rights_cannot_be_given_to_another() {
+    use std::os::unix::fs::MetadataExt;
+    let Some((root, req)) = server_with(vec!["-P", "setstat"]).await else { return };
+    std::fs::write(root.join("app.ini"), b"a longer old text").unwrap();
+    let before = std::fs::metadata(root.join("app.ini")).unwrap().ino();
+    let files = Files::new();
+    let (id, home, _) = files.open(&req).await.unwrap();
+    let local = temp_dir("local").join("app.ini");
+    std::fs::write(&local, b"new").unwrap();
+    files.upload(&id, &local, &join(&home, "app.ini"), true, 4, "up", |_, _| {}).await.unwrap();
+    assert_eq!(std::fs::read(root.join("app.ini")).unwrap(), b"new");
+    assert_eq!(std::fs::metadata(root.join("app.ini")).unwrap().ino(), before, "the same file");
+    assert!(no_parts(&root));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_replaced_file_keeps_its_rights_and_its_link() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Some((root, req)) = server().await else { return };
+    let mode = |name: &str| std::fs::metadata(root.join(name)).unwrap().permissions().mode() & 0o7777;
+    std::fs::write(root.join("client.ini.php"), b"old").unwrap();
+    std::fs::set_permissions(root.join("client.ini.php"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    // As root the owner is another user's too: a web server's.
+    let root_user = std::fs::metadata(&root).unwrap().uid() == 0;
+    if root_user {
+        std::os::unix::fs::chown(root.join("client.ini.php"), Some(33), Some(33)).unwrap();
+    }
+    std::fs::write(root.join("available.conf"), b"old").unwrap();
+    std::fs::set_permissions(root.join("available.conf"), std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::os::unix::fs::symlink("available.conf", root.join("enabled.conf")).unwrap();
+    std::os::unix::fs::symlink("nowhere", root.join("broken.conf")).unwrap();
+
+    let files = Files::new();
+    let (id, home, _) = files.open(&req).await.unwrap();
+    let local = temp_dir("local").join("new");
+    std::fs::write(&local, b"new").unwrap();
+    for name in ["client.ini.php", "enabled.conf"] {
+        files.upload(&id, &local, &join(&home, name), true, 4, name, |_, _| {}).await.unwrap();
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), b"new");
+    }
+    assert_eq!(mode("client.ini.php"), 0o600);
+    if root_user {
+        let m = std::fs::metadata(root.join("client.ini.php")).unwrap();
+        assert_eq!((m.uid(), m.gid()), (33, 33));
+    }
+    assert!(std::fs::symlink_metadata(root.join("enabled.conf")).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(root.join("available.conf")).unwrap(), b"new", "what the link points to");
+    assert_eq!(mode("available.conf"), 0o640);
+    // A link to nothing isn't a free name.
+    assert!(files.upload(&id, &local, &join(&home, "broken.conf"), true, 4, "b", |_, _| {}).await.is_err());
+    assert!(std::fs::symlink_metadata(root.join("broken.conf")).unwrap().file_type().is_symlink());
+    assert!(no_parts(&root));
 }

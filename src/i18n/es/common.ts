@@ -95,6 +95,7 @@ const es: typeof en = {
     portBusy: (port: number) => `Otro programa está usando el puerto ${port}`,
     forwardRefused: (port: number) => `El servidor no permite abrir el puerto ${port}`,
     fileExists: "Ya existe un archivo con este nombre",
+    folderExists: "Ya existe una carpeta con este nombre",
     cancelled: "Cancelado",
     jumpNeedsLogin: "El host intermedio necesita una contraseña guardada",
     jumpLoop: "Estos hosts se conectan entre sí en bucle",

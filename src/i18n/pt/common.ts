@@ -95,6 +95,7 @@ const pt: typeof en = {
     portBusy: (port: number) => `A porta ${port} está em uso por outro programa`,
     forwardRefused: (port: number) => `O servidor não permite abrir a porta ${port}`,
     fileExists: "Já existe um arquivo com este nome",
+    folderExists: "Já existe uma pasta com este nome",
     cancelled: "Cancelado",
     jumpNeedsLogin: "O host intermediário precisa de uma senha salva",
     jumpLoop: "Estes hosts se conectam uns pelos outros em ciclo",

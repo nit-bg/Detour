@@ -117,7 +117,7 @@ export function errorText(e: unknown): string {
     case "git": return gitReason(e.message);
     case "portBusy": return t.portBusy(e.port);
     case "forwardRefused": return t.forwardRefused(e.port);
-    case "sftp": return e.message.endsWith("already exists") ? t.fileExists : e.message;
+    case "sftp": return e.message.endsWith("already exists") ? t.fileExists : e.message.endsWith("is a folder") ? t.folderExists : e.message;
     case "cancelled": return t.cancelled;
     case "jumpNeedsLogin": return t.jumpNeedsLogin;
     case "jumpLoop": return t.jumpLoop;
@@ -1411,7 +1411,7 @@ export const api = {
     await demoTransfer(transfer, size, onProgress);
     return mockLocal.add(localDir, baseName(remote), size);
   },
-  /** Uploads a file or a whole folder (`atOnce` of its files at a time); with `replace` what is there is replaced once the upload is complete. */
+  /** Uploads a file or a whole folder (`atOnce` of its files at a time); with `replace` what is there is replaced once the upload is complete, a file only by a file and a folder by a folder. */
   async filesUpload(id: string, local: LocalFile, remote: string, replace: boolean, atOnce: number, transfer: string, onProgress: OnProgress): Promise<void> {
     if (real) return invoke("files_upload", { id, local: local.path, remote, replace, atOnce, transfer, onProgress: progressChannel(onProgress) });
     const size = demoPicked.get(local.path) ?? mockLocal.size(local.path);

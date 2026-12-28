@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
+use russh_sftp::client::{RawSftpSession, SftpSession};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use futures::{StreamExt, TryStreamExt, stream};
@@ -40,7 +40,7 @@ pub struct FileEntry {
 
 struct Open {
     sftp: SftpSession,
-    _session: Session,
+    session: Session,
 }
 
 /// Open file browsers by id, and transfers that can be cancelled.
@@ -135,7 +135,7 @@ impl Files {
         sftp.set_timeout(30);
         let home = sftp.canonicalize(".").await.map_err(|e| err(e, "."))?;
         let id = crate::new_id();
-        self.open.lock().unwrap().insert(id.clone(), Arc::new(Open { sftp, _session: session }));
+        self.open.lock().unwrap().insert(id.clone(), Arc::new(Open { sftp, session }));
         Ok((id, home, known))
     }
 
@@ -296,18 +296,33 @@ impl Files {
     /// Uploads a local file or folder to `remote`, a folder's files `at_once` at a time.
     /// Without `replace`, something already there is an error. Everything is written beside
     /// it first: a failed or cancelled upload leaves what was there as it was.
+    ///
+    /// A file replaces only a file, and a folder only a folder. What replaces something keeps its
+    /// owner and rights, and a link stays: what it points to is replaced.
     pub async fn upload(&self, id: &str, local: &Path, remote: &str, replace: bool, at_once: usize, transfer: &str, report: impl Fn(u64, u64)) -> Result<()> {
         let o = self.get(id)?;
-        if !replace && o.sftp.try_exists(remote).await.unwrap_or(false) {
+        let folder = tokio::fs::metadata(local).await?.is_dir();
+        let there = there(&o.sftp, remote).await?;
+        if there.is_some() && !replace {
             return Err(Error::Sftp { message: format!("{remote} already exists") });
         }
+        if let Some((_, old)) = &there {
+            if old.is_dir() && !folder {
+                return Err(Error::Sftp { message: format!("{remote} is a folder") });
+            }
+            // Not a file either way: a folder over a file, or a device, a socket or a pipe.
+            if !old.is_dir() && (folder || old.permissions.is_some() && !old.is_regular()) {
+                return Err(Error::Sftp { message: format!("{remote} is not a {}", if folder { "folder" } else { "file" }) });
+            }
+        }
+        let target = there.as_ref().map_or(remote.trim_end_matches('/'), |(path, _)| path);
         let cancelled = self.begin(transfer);
         // A name of its own each time, made new (never one that is there, nor what a link there
         // points to): only what this upload made is ever removed.
-        let part = format!("{remote}.{}.part", &crate::new_id()[..8]);
+        let part = format!("{target}.{}.part", &crate::new_id()[..8]);
         let mut wrote = false;
         let result = async {
-            if tokio::fs::metadata(local).await?.is_dir() {
+            if folder {
                 let tree = local_tree(local)?;
                 let progress = Progress::new(tree.size(), report);
                 o.sftp.create_dir(&part).await.map_err(|e| err(e, remote))?;
@@ -319,20 +334,30 @@ impl Files {
                 let (sftp, cancelled, progress, part) = (&o.sftp, &cancelled, &progress, &part);
                 stream::iter(&tree.files)
                     .map(Ok)
-                    .try_for_each_concurrent(at_once.max(1), |(f, _)| async move { copy_up(sftp, &local.join(f), &join(part, f), cancelled, progress, &mut false).await })
+                    .try_for_each_concurrent(at_once.max(1), |(f, _)| async move { copy_up(sftp, &local.join(f), &join(part, f), None, cancelled, progress, &mut false).await })
                     .await?;
                 progress.finish();
             } else {
                 let total = tokio::fs::metadata(local).await?.len();
                 let progress = Progress::new(total, report);
-                copy_up(&o.sftp, local, &part, &cancelled, &progress, &mut wrote).await?;
+                // What replaces a file may be as private as it was: nobody else reads it meanwhile.
+                copy_up(&o.sftp, local, &part, there.is_some().then_some(0o600), &cancelled, &progress, &mut wrote).await?;
                 progress.finish();
             }
-            // SFTP's rename does not replace anything.
-            if o.sftp.try_exists(remote).await.unwrap_or(false) {
-                remove_tree(&o.sftp, remote, None, |_, _| {}).await?;
+            let Some((_, old)) = &there else {
+                return o.sftp.rename(&part, target).await.map_err(|e| err(e, target));
+            };
+            if !same_owner_and_rights(&o.sftp, &part, old).await? {
+                if folder {
+                    return Err(Error::Sftp { message: format!("{remote}: this login can't keep the folder's owner and rights") });
+                }
+                // Only the owner's own file (or root) can be given back to its owner. Writing into the
+                // file that is there keeps everything about it; the whole upload stays beside it until
+                // that is done.
+                write_into(&o.sftp, local, target, &part, &mut wrote).await?;
+                return o.sftp.remove_file(&part).await.map_err(|e| err(e, &part));
             }
-            o.sftp.rename(&part, remote).await.map_err(|e| err(e, remote))
+            put_in_place(&o, &part, target, folder).await
         }
         .await;
         self.end(transfer);
@@ -341,6 +366,104 @@ impl Files {
         }
         result
     }
+}
+
+/// What is at `remote` now and where it really is: through a link, the file or folder it points
+/// to. `None` when nothing is there. A link that points to nothing is an error, not a free name.
+async fn there(sftp: &SftpSession, remote: &str) -> Result<Option<(String, FileAttributes)>> {
+    let own = match sftp.symlink_metadata(remote).await {
+        Ok(m) => m,
+        Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => return Ok(None),
+        Err(e) => return Err(err(e, remote)),
+    };
+    if !own.is_symlink() {
+        // A path that ends in "/" is the folder itself: what is written beside it isn't in it.
+        let path = remote.trim_end_matches('/');
+        return Ok(Some((if path.is_empty() { remote } else { path }.to_string(), own)));
+    }
+    let real = sftp.canonicalize(remote).await.map_err(|e| err(e, remote))?;
+    let meta = sftp.metadata(&real).await.map_err(|e| err(e, &real))?;
+    Ok(Some((real, meta)))
+}
+
+/// Gives `path` the owner, group and permission bits of `old`. `false` when this login may not.
+async fn same_owner_and_rights(sftp: &SftpSession, path: &str, old: &FileAttributes) -> Result<bool> {
+    let refused = |e: &SftpError| matches!(e, SftpError::Status(s) if matches!(s.status_code, StatusCode::PermissionDenied | StatusCode::Failure | StatusCode::OpUnsupported));
+    let now = sftp.symlink_metadata(path).await.map_err(|e| err(e, path))?;
+    let mut steps = Vec::new();
+    if (old.uid, old.gid) != (now.uid, now.gid) {
+        steps.push(FileAttributes { uid: old.uid, gid: old.gid, ..FileAttributes::empty() });
+    }
+    // After the owner: a change of owner clears the setuid and setgid bits.
+    if let Some(mode) = old.permissions {
+        steps.push(FileAttributes { permissions: Some(mode & 0o7777), ..FileAttributes::empty() });
+    }
+    for step in steps {
+        match sftp.set_metadata(path, step).await {
+            Ok(()) => {}
+            Err(e) if refused(&e) => return Ok(false),
+            Err(e) => return Err(err(e, path)),
+        }
+    }
+    Ok(true)
+}
+
+/// Writes a local file into the remote one that is there. `part` holds the same, complete: if this
+/// breaks off halfway it is left (`clean` turns false) and the error says where.
+async fn write_into(sftp: &SftpSession, local: &Path, remote: &str, part: &str, clean: &mut bool) -> Result<()> {
+    let mut src = tokio::fs::File::open(local).await?;
+    let mut dst = sftp.open_with_flags(remote, OpenFlags::WRITE | OpenFlags::TRUNCATE).await.map_err(|e| err(e, remote))?;
+    let copied = async {
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            let n = src.read(&mut buf).await?;
+            if n == 0 {
+                return dst.shutdown().await;
+            }
+            dst.write_all(&buf[..n]).await?;
+        }
+    }
+    .await;
+    copied.map_err(|e| {
+        *clean = false;
+        Error::Sftp { message: format!("{remote} is incomplete ({e}); the whole file is in {part}") }
+    })
+}
+
+/// Puts `part` where `target` is, in one step where the server can (OpenSSH's `posix-rename`).
+/// Elsewhere SFTP's rename replaces nothing: what is there is first moved aside, and removed only
+/// once the new one has its name.
+async fn put_in_place(o: &Open, part: &str, target: &str, folder: bool) -> Result<()> {
+    if !folder && posix_rename(&o.session, part, target).await {
+        return Ok(());
+    }
+    let aside = format!("{}.old", part.trim_end_matches(".part"));
+    o.sftp.rename(target, &aside).await.map_err(|e| err(e, target))?;
+    if let Err(e) = o.sftp.rename(part, target).await {
+        return match o.sftp.rename(&aside, target).await {
+            Ok(()) => Err(err(e, target)),
+            Err(_) => Err(Error::Sftp { message: format!("{target} was not replaced ({}); what was there is in {aside}", err(e, target)) }),
+        };
+    }
+    remove_tree(&o.sftp, &aside, None, |_, _| {}).await.map_err(|e| Error::Sftp { message: format!("{target} is replaced, but what was there is still in {aside}: {e}") })
+}
+
+/// `rename(2)` on the server, over what is there. `false` when the server doesn't do it. On a
+/// channel of its own, as the SFTP client has no call for it.
+async fn posix_rename(session: &Session, from: &str, to: &str) -> bool {
+    const NAME: &str = "posix-rename@openssh.com";
+    let Ok(stream) = session.subsystem("sftp").await else { return false };
+    let raw = RawSftpSession::new(stream);
+    raw.set_timeout(30);
+    let known = raw.init().await.is_ok_and(|v| v.extensions.contains_key(NAME));
+    let mut data = Vec::with_capacity(from.len() + to.len() + 8);
+    for path in [from, to] {
+        data.extend((path.len() as u32).to_be_bytes());
+        data.extend(path.as_bytes());
+    }
+    let done = known && matches!(raw.extended(NAME, data).await, Ok(Packet::Status(s)) if s.status_code == StatusCode::Ok);
+    let _ = raw.close_session();
+    done
 }
 
 /// Requests a removal keeps in flight. SFTP answers them as they come, so a
@@ -500,10 +623,13 @@ async fn copy_down(sftp: &SftpSession, remote: &str, local: &Path, cancelled: &w
 }
 
 /// Copies one local file to a remote path, reporting into `progress`. The remote file is made
-/// new (SFTP's exclusive create: not through a link, not over a file there); `made` says it was.
-async fn copy_up(sftp: &SftpSession, local: &Path, remote: &str, cancelled: &watch::Receiver<bool>, progress: &Progress<impl Fn(u64, u64)>, made: &mut bool) -> Result<()> {
+/// new (SFTP's exclusive create: not through a link, not over a file there), with the permission
+/// bits `mode` or the server's usual ones; `made` says it was.
+#[allow(clippy::too_many_arguments)]
+async fn copy_up(sftp: &SftpSession, local: &Path, remote: &str, mode: Option<u32>, cancelled: &watch::Receiver<bool>, progress: &Progress<impl Fn(u64, u64)>, made: &mut bool) -> Result<()> {
     let mut src = tokio::fs::File::open(local).await?;
-    let mut dst = sftp.open_with_flags(remote, OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE).await.map_err(|e| err(e, remote))?;
+    let attrs = FileAttributes { permissions: mode, ..FileAttributes::empty() };
+    let mut dst = sftp.open_with_flags_and_attributes(remote, OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE, attrs).await.map_err(|e| err(e, remote))?;
     *made = true;
     let mut buf = vec![0u8; CHUNK];
     loop {

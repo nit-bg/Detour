@@ -96,6 +96,7 @@ const en = {
     portBusy: (port: number) => `Port ${port} is used by another program`,
     forwardRefused: (port: number) => `The server doesn't allow opening port ${port}`,
     fileExists: "A file with this name already exists",
+    folderExists: "A folder with this name already exists",
     cancelled: "Cancelled",
     jumpNeedsLogin: "The jump host needs a saved password",
     jumpLoop: "These hosts connect through each other in a loop",

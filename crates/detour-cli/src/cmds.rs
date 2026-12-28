@@ -1124,7 +1124,13 @@ pub async fn cp(ctx: &Ctx, from: &str, to: &str) -> Res<()> {
                 remote = format!("{}/{}", remote.trim_end_matches('/'), local.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
             }
             let (stream, task) = progress_printer(&ctx.c);
-            let r = ctx.c.call("files_upload", json!({ "id": id, "local": local, "remote": remote, "replace": true, "transfer": transfer, "stream": stream })).await;
+            // A folder there is never replaced: a file goes into it, as with scp.
+            let send = |remote: String| ctx.c.call("files_upload", json!({ "id": id, "local": local, "remote": remote, "replace": !local.is_dir(), "transfer": transfer, "stream": stream }));
+            let mut r = send(remote.clone()).await;
+            if r.as_ref().is_err_and(|e| e["kind"] == "sftp" && e["message"].as_str().is_some_and(|m| m.ends_with("is a folder"))) {
+                let name = local.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                r = send(format!("{}/{name}", remote.trim_end_matches('/'))).await;
+            }
             ctx.c.drop_stream(stream);
             let _ = task.await;
             let _ = ctx.c.call("files_close", json!({ "id": id })).await;

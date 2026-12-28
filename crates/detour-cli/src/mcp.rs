@@ -1132,10 +1132,12 @@ impl Detour {
     }
 
     #[tool(annotations(read_only_hint = false, destructive_hint = true), description = "Upload a file or folder from your folder on this computer (where download puts files) \
-        to a host. An existing file there is replaced.")]
+        to a host. An existing file there is replaced and keeps its owner and permissions; an existing folder is not replaced.")]
     async fn upload(&self, Parameters(a): Parameters<Transfer>) -> Out {
         let (path, local) = (a.remote_path.clone(), a.local_path.clone());
-        if let Err(e) = self.file_call(&a.host, "files_upload", |_, home| json!({ "local": local, "remote": remote(home, &path), "replace": true, "transfer": detour_core::new_id() })).await {
+        // A folder there and everything in it goes only with `remove`, never by an upload.
+        let replace = !self.folder(&a.host).await?.join(&local).is_dir();
+        if let Err(e) = self.file_call(&a.host, "files_upload", |_, home| json!({ "local": local, "remote": remote(home, &path), "replace": replace, "transfer": detour_core::new_id() })).await {
             let folder = self.folder(&a.host).await.map(|f| f.display().to_string()).unwrap_or_default();
             return Err(format!("{e} Files to upload come from your folder: {folder}"));
         }

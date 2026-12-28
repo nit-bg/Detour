@@ -93,6 +93,7 @@ export const mockFiles = {
   },
 
   upload(user: string, path: string, size: number) {
+    if (find(user, path)?.children) throw { kind: "sftp", message: `${path} is a folder` };
     mockFiles.put(user, path, file(size, 0));
   },
 

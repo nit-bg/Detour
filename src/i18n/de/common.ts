@@ -95,6 +95,7 @@ const de: typeof en = {
     portBusy: (port: number) => `Port ${port} wird von einem anderen Programm belegt`,
     forwardRefused: (port: number) => `Der Server erlaubt das Öffnen von Port ${port} nicht`,
     fileExists: "Eine Datei mit diesem Namen existiert bereits",
+    folderExists: "Ein Ordner mit diesem Namen existiert bereits",
     cancelled: "Abgebrochen",
     jumpNeedsLogin: "Der Jump-Host braucht ein gespeichertes Passwort",
     jumpLoop: "Diese Hosts verbinden sich im Kreis übereinander",

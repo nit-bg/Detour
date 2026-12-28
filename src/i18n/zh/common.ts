@@ -95,6 +95,7 @@ const zh: typeof en = {
     portBusy: (port: number) => `端口 ${port} 已被其他程序占用`,
     forwardRefused: (port: number) => `服务器不允许打开端口 ${port}`,
     fileExists: "已存在同名文件",
+    folderExists: "已存在同名文件夹",
     cancelled: "已取消",
     jumpNeedsLogin: "跳板机需要已保存的密码",
     jumpLoop: "这些主机互相经由对方连接，形成了循环",
