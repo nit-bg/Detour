@@ -390,6 +390,9 @@ pub struct State {
     pub members: BTreeMap<String, Member>,
     /// Display names of members as they were, for history after removal.
     pub former: HashMap<String, String>,
+    /// Member id -> the Detour ID they were first added with, removed members' too. The member id
+    /// is their signing key alone; the encryption key beside it is what keys are handed out to.
+    detour_ids: HashMap<String, PublicIdentity>,
     /// Member -> the change that made them a member, and the one that gave them their role.
     member_since: HashMap<String, Version>,
     role_since: HashMap<String, Version>,
@@ -991,6 +994,7 @@ fn apply_team(st: &mut State, op: TeamOp, v: &Version, ctx: &mut Ctx) -> Result<
             st.name = name;
             st.personal = Some(personal.unwrap_or(members.len() == 1));
             for m in members {
+                same_detour_id(st, &m)?;
                 st.former.insert(m.id.clone(), m.name.clone());
                 st.member_since.insert(m.id.clone(), v.clone());
                 st.role_since.insert(m.id.clone(), v.clone());
@@ -1039,6 +1043,7 @@ fn apply_team(st: &mut State, op: TeamOp, v: &Version, ctx: &mut Ctx) -> Result<
                 return Err("cannot demote the last owner");
             }
             rely(st, v, ctx, Need::Role(if privileged { Role::Owner } else { Role::Admin }))?;
+            same_detour_id(st, &member)?;
             let name = member.name.clone();
             let id = member.id.clone();
             let new_role = member.role;
@@ -1103,6 +1108,20 @@ fn apply_team(st: &mut State, op: TeamOp, v: &Version, ctx: &mut Ctx) -> Result<
         }
     }
     Ok(())
+}
+
+/// A member keeps the Detour ID they were first added with. With another encryption key in it,
+/// whoever changed it would be handed every key meant for that member.
+fn same_detour_id(st: &mut State, m: &Member) -> Result<(), &'static str> {
+    let id = PublicIdentity::parse(&m.detour_id).map_err(|_| "member id does not match its Detour ID")?;
+    match st.detour_ids.get(&m.id) {
+        Some(first) if *first != id => Err("another encryption key for a member"),
+        Some(_) => Ok(()),
+        None => {
+            st.detour_ids.insert(m.id.clone(), id);
+            Ok(())
+        }
+    }
 }
 
 fn member_id_matches(m: &Member) -> bool {

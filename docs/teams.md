@@ -116,6 +116,7 @@ Every reader checks each change against its author's role and access at that poi
 
 - **Rights come from what the author had read.** An entry counts only from a member who had read the change that made them a member, and a change relying on a role or an access level counts only if its author had read the change that gave it.
 - **A record id belongs to the entry that created it.** Creating it again is refused once the creation was read. Two members creating the same id without either having read the other's creation can't be told from a copy made to take the record over: the record is set aside for everyone (hidden, never written to, no keys handed out) and both creations are reported.
+- **A member keeps the Detour ID they were first added with**, also when removed and added again: their id is the signing key alone, and an entry putting another encryption key beside it is refused and reported. Older Detour takes such an entry.
 - **Only owners take rights from admins**, also when the person was made an admin by someone who had not read the restriction: such a restriction by an admin is undone.
 - **Entries from people who were never members** are reported and left out: they are not applied, never listed as read in anyone's entries, and don't move anyone's clock. An entry dated more than an hour ahead of the reader's clock waits, with what follows it on its device, until its time comes.
 

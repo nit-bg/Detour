@@ -518,6 +518,41 @@ fn members_and_admins_cannot_raise_their_own_rights() {
     assert!(!raw(&t.path, &bob).sees("\"pw\""));
 }
 
+/// An admin with a modified client puts a member back with the admin's own encryption key beside
+/// the member's signing key, to be handed the keys meant for them.
+#[test]
+fn an_admin_cannot_change_a_members_encryption_key() {
+    let (t, mut a) = new_team();
+    a.put(hosts(vec![host("h1", "api-1")])).unwrap();
+    let (bob, _b) = join(&t, &mut a, "Bob", Role::Member, Level::View);
+    let (dave, _d) = join(&t, &mut a, "Dave", Role::Admin, Level::View);
+    let stored = |i: &Identity| serde_json::to_value(i.to_stored()).unwrap();
+    let mixed = serde_json::json!({ "age": stored(&dave)["age"], "signing": stored(&bob)["signing"] });
+    let mixed = Identity::from_stored(&serde_json::from_value(mixed).unwrap()).unwrap().public();
+    assert_eq!(mixed.key_id(), bob.public().key_id(), "Bob's id, with Dave's encryption key");
+
+    let team_key = raw(&t.path, &dave).team_key(&t.path);
+    let put = |role| TeamOp::MemberPut { member: Member { id: mixed.key_id(), detour_id: mixed.detour_id(), name: "Bob".into(), role, recovery: false }, cutoff: Default::default() };
+    forge(&t.path, a.id(), &dave, "dave-forge", Hlc::tick(Hlc::default()), vec![sealed(&team_key, &Payload::Team { ops: vec![put(Role::Member)] })]);
+    a.reload().unwrap();
+    let kept = |a: &TeamVault| a.view().members.iter().find(|m| m.name == "Bob").unwrap().fingerprint == bob.public().fingerprint();
+    assert!(kept(&a));
+    assert!(has_problem(&a, |p| matches!(p, Problem::Rejected { reason, .. } if reason == "another encryption key for a member")));
+
+    // What Bob is given next is for Bob alone.
+    set(&mut a, "h1", &bob, Level::Secret);
+    a.set_host_password("h1", Some("for-bob".into())).unwrap();
+    assert!(raw(&t.path, &bob).sees("for-bob"));
+    assert!(!raw(&t.path, &dave).sees("for-bob"));
+
+    // Nor by removing Bob first and adding him again.
+    let id = bob.public().key_id();
+    let ops = vec![TeamOp::MemberRemove { id, cutoff: Default::default() }, put(Role::Member)];
+    forge(&t.path, a.id(), &dave, "dave-forge-2", Hlc::tick(Hlc::default()), vec![sealed(&team_key, &Payload::Team { ops })]);
+    a.reload().unwrap();
+    assert!(!a.view().members.iter().any(|m| m.fingerprint == mixed.fingerprint()));
+}
+
 #[test]
 fn removed_member_cannot_backdate_changes() {
     let (t, mut a) = new_team();
