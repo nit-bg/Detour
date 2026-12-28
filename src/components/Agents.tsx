@@ -737,7 +737,7 @@ export function McpClients() {
         <div className="banner warn">
           <TriangleAlert size={16} />
           <span className="grow">{t.bundleOld(bundle.version)}</span>
-          <Button size="sm" variant="primary" onClick={() => void api.openInBrowser("https://github.com/INotSleep/Detour/releases/latest")}>
+          <Button size="sm" variant="primary" onClick={() => void api.openInBrowser("https://github.com/nit-bg/Detour/releases/latest")}>
             {t.bundleGet}
           </Button>
         </div>

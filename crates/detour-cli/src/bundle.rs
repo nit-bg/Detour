@@ -48,7 +48,7 @@ impl Bundle {
 
     /// What the agent should tell the person, if anything. `latest`: the newest Detour known.
     pub fn notice(&self, latest: Option<&str>) -> Option<String> {
-        let get = "https://github.com/INotSleep/Detour/releases/latest";
+        let get = "https://github.com/nit-bg/Detour/releases/latest";
         if self.stale() {
             return Some(format!(
                 "Tell the person: the Detour extension in this AI client ({}) is older than the Detour installed on this computer and may stop working. They should install the extension again from {get} (the .mcpb file).",

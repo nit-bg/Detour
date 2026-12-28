@@ -170,7 +170,7 @@ async fn post_form<T: serde::de::DeserializeOwned + Send + 'static>(url: String,
 /// The version of Detour's latest release (`0.6.1`), asked of GitHub without a login.
 pub fn latest_release() -> Result<String> {
     let mut resp = AGENT
-        .get("https://api.github.com/repos/INotSleep/Detour/releases/latest")
+        .get("https://api.github.com/repos/nit-bg/Detour/releases/latest")
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .call()
