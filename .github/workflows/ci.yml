@@ -176,8 +176,20 @@ jobs:
       - name: Unsigned installers
         if: env.RELEASE != 'true'
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        env:
+          # macOS: signed without a certificate ("-"), or it calls the downloaded app damaged.
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         with:
           args: ${{ env.TAURI_ARGS }}
+
+      # What the updater installs on macOS, for scripts/release-nit.mjs to sign: Tauri makes it
+      # only where the updater key is.
+      - name: macOS update package
+        if: runner.os == 'macOS' && env.RELEASE != 'true'
+        run: |
+          cd target/universal-apple-darwin/release/bundle/macos
+          codesign --verify --deep --strict Detour.app
+          COPYFILE_DISABLE=1 tar -czf Detour_universal.app.tar.gz Detour.app
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
