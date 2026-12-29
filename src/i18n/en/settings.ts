@@ -47,6 +47,7 @@ const en = {
   terminal: "Terminal",
   terminalTheme: "Theme",
   fontSize: "Font size",
+  lineHeight: "Line height",
   scrollback: "Scrollback",
   lines: (n: number, formatted: string) => `${formatted} ${plural(n, { one: "line", other: "lines" })}`,
   clipboard: "Copy and paste",

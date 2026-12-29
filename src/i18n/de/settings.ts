@@ -48,6 +48,7 @@ const de: typeof en = {
   terminal: "Terminal",
   terminalTheme: "Design",
   fontSize: "Schriftgröße",
+  lineHeight: "Zeilenhöhe",
   scrollback: "Verlauf",
   lines: (n: number, formatted: string) => `${formatted} ${plural(n, { one: "Zeile", other: "Zeilen" })}`,
   clipboard: "Kopieren und Einfügen",

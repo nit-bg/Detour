@@ -48,6 +48,7 @@ const es: typeof en = {
   terminal: "Terminal",
   terminalTheme: "Tema",
   fontSize: "Tamaño de fuente",
+  lineHeight: "Altura de línea",
   scrollback: "Historial",
   lines: (n: number, formatted: string) => `${formatted} ${plural(n, { one: "línea", other: "líneas" })}`,
   clipboard: "Copiar y pegar",

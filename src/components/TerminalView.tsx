@@ -85,7 +85,7 @@ export function TerminalView({ host, paneId, active, initialCommand, attach, onS
     const term = new Terminal({
       fontFamily: '"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace',
       fontSize: settings.fontSize,
-      lineHeight: 1.25,
+      lineHeight: settings.lineHeight,
       cursorBlink: true,
       scrollback: settings.scrollback,
       // Search highlights use decorations.
@@ -230,13 +230,14 @@ export function TerminalView({ host, paneId, active, initialCommand, attach, onS
     const term = termRef.current;
     if (!term) return;
     term.options.fontSize = settings.fontSize;
+    term.options.lineHeight = settings.lineHeight;
     term.options.scrollback = settings.scrollback;
     term.options.theme = terminalColors(themes.terminal);
     // A hidden terminal has no size: fitting it would shrink it (and tell the server so).
     // It fits again when its tab comes forward.
     if (hostRef.current?.clientWidth) fitRef.current?.fit();
     term.refresh(0, term.rows - 1);
-  }, [settings.fontSize, settings.scrollback, themes.terminal]);
+  }, [settings.fontSize, settings.lineHeight, settings.scrollback, themes.terminal]);
 
   useEffect(() => {
     if (!active) return;

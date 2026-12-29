@@ -48,6 +48,7 @@ const ru: typeof en = {
   terminal: "Терминал",
   terminalTheme: "Тема",
   fontSize: "Размер шрифта",
+  lineHeight: "Высота строки",
   scrollback: "История прокрутки",
   lines: (n: number, formatted: string) => `${formatted} ${plural(n, { one: "строка", few: "строки", many: "строк" })}`,
   clipboard: "Копирование и вставка",

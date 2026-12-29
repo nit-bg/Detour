@@ -255,6 +255,12 @@ export function SettingsView() {
                 </select>
               </div>
               <div className="setting">
+                <span>{t.lineHeight}</span>
+                <select className="input input-sm" value={settings.lineHeight} onChange={(e) => setSettings({ lineHeight: Number(e.target.value) })}>
+                  {[1, 1.1, 1.25, 1.4].map((n) => <option key={n} value={n}>{n.toLocaleString(locale())}</option>)}
+                </select>
+              </div>
+              <div className="setting">
                 <span>{t.scrollback}</span>
                 <select className="input input-sm" value={settings.scrollback} onChange={(e) => setSettings({ scrollback: Number(e.target.value) })}>
                   {[1000, 5000, 10000, 50000].map((n) => <option key={n} value={n}>{t.lines(n, n.toLocaleString(locale()))}</option>)}

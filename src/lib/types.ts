@@ -343,6 +343,8 @@ export interface Settings {
   theme: string;
   language: LangSetting;
   fontSize: number;
+  /** Height of a terminal line, in font heights. */
+  lineHeight: number;
   scrollback: number;
   autoLockMinutes: number;
   /** Look for a new version at start. */

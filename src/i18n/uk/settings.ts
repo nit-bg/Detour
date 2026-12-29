@@ -48,6 +48,7 @@ const uk: typeof en = {
   terminal: "Термінал",
   terminalTheme: "Тема",
   fontSize: "Розмір шрифту",
+  lineHeight: "Висота рядка",
   scrollback: "Історія прокручування",
   lines: (n: number, formatted: string) => `${formatted} ${plural(n, { one: "рядок", few: "рядки", many: "рядків" })}`,
   clipboard: "Копіювання і вставлення",

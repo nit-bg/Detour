@@ -48,6 +48,7 @@ const zh: typeof en = {
   terminal: "终端",
   terminalTheme: "主题",
   fontSize: "字号",
+  lineHeight: "行高",
   scrollback: "回滚行数",
   lines: (n: number, formatted: string) => `${formatted} ${plural(n, { other: "行" })}`,
   clipboard: "复制和粘贴",
