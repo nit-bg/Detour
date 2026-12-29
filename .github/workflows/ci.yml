@@ -73,6 +73,18 @@ jobs:
       - name: Rust tests
         run: cargo test --workspace --locked
 
+      # Only root can give a file to another user: the test of a replaced file's owner needs it.
+      # A skipped test (no sftp-server) fails here.
+      - name: SFTP tests as root
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bin=$(cargo test -p detour-core --test sftp --locked --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "sftp") | .executable')
+          cd crates/detour-core
+          sudo "$bin" --nocapture 2>&1 | tee "$RUNNER_TEMP/sftp.log"
+          grep -q "a_replaced_file_keeps_its_rights_and_its_link" "$RUNNER_TEMP/sftp.log"
+          ! grep -i "skipped" "$RUNNER_TEMP/sftp.log"
+
       # The Flatpak builds offline from these sources: a tag would fail an hour in otherwise.
       - name: Flatpak sources match the lockfiles
         if: runner.os == 'Linux'
