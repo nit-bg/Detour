@@ -4,8 +4,10 @@
 // is painted, and full screen programs (the alternate screen) are left alone.
 // Colours are the theme's ANSI ones, so highlights suit any theme.
 
-const SGR = { green: "32", yellow: "33", red: "31", blue: "34", magenta: "35", cyan: "36", dim: "90" } as const;
+const SGR = { green: "32", yellow: "33", red: "31", blue: "34", brightBlue: "94", magenta: "35", cyan: "36", dim: "90" } as const;
 type Colour = keyof typeof SGR;
+/** Off, or the blue for paths: the theme's that shows on its background. */
+export type Highlighting = false | "blue" | "brightBlue";
 
 const paint = (c: Colour, s: string) => `\x1b[${SGR[c]}m${s}\x1b[39m`;
 
@@ -64,15 +66,15 @@ const httpColour = (code: string): Colour => (code[0] === "2" ? "green" : code[0
 const pctColour = (v: number): Colour => (v >= 90 ? "red" : v >= 70 ? "yellow" : "green");
 
 /** `text` with highlights; it must be plain text in the default colour, without escape sequences. */
-export function highlightText(text: string): string {
+export function highlightText(text: string, blue: Colour = "blue"): string {
   return text.replace(RULES, (m, ...rest) => {
     const g = rest[rest.length - 1] as Record<string, string | undefined>;
-    if (g.pu !== undefined) return `${paint("green", g.pu)}:${paint("blue", g.pp!)}${g.ps}`;
-    if (g.bu !== undefined) return `[${paint("green", g.bu)} ${paint("blue", g.bp!)}]${g.bs}`;
+    if (g.pu !== undefined) return `${paint("green", g.pu)}:${paint(blue, g.pp!)}${g.ps}`;
+    if (g.bu !== undefined) return `[${paint("green", g.bu)} ${paint(blue, g.bp!)}]${g.bs}`;
     if (g.url !== undefined) return paint("cyan", m);
     if (g.date !== undefined) return paint("dim", m);
     if (g.addr !== undefined) return paint("cyan", m);
-    if (g.path !== undefined) return paint("blue", m);
+    if (g.path !== undefined) return paint(blue, m);
     if (g.http !== undefined) return paint(httpColour(m), m);
     if (g.pct !== undefined) return paint(pctColour(parseFloat(m.replace(",", "."))), m);
     if (g.num !== undefined) return paint("magenta", m);
@@ -111,7 +113,7 @@ export class OutputHighlighter {
   }
 
   /** `text` with highlights when `on`; either way the state follows the stream. */
-  write(text: string, on = true): string {
+  write(text: string, on: Highlighting = "blue"): string {
     if (this.held) {
       text = this.held + text;
       this.held = "";
@@ -120,7 +122,7 @@ export class OutputHighlighter {
     // Where what hasn't gone out yet starts: plain text in "ground", a sequence otherwise.
     let from = 0;
     const text_ = (end: number) => {
-      if (end > from) out += on && this.plain() ? highlightText(text.slice(from, end)) : text.slice(from, end);
+      if (end > from) out += on && this.plain() ? highlightText(text.slice(from, end), on) : text.slice(from, end);
       from = end;
     };
     // Sequences pass through untouched.
@@ -196,10 +198,10 @@ export class OutputHighlighter {
   }
 
   /** What waits, now. */
-  flush(on = true): string {
+  flush(on: Highlighting = "blue"): string {
     const rest = this.held;
     this.held = "";
-    return rest && on && this.plain() ? highlightText(rest) : rest;
+    return rest && on && this.plain() ? highlightText(rest, on) : rest;
   }
 
   private plain() {
@@ -248,8 +250,8 @@ const FLOOD = 1_000_000;
 /** How long a word cut at the end of a write waits for the rest. */
 const HOLD_MS = 15;
 
-/** Writes a session's output to its terminal, with highlights while `enabled()`. */
-export function highlightedOutput(term: { write(data: string): void }, enabled: () => boolean) {
+/** Writes a session's output to its terminal, with the highlights `highlighting()` asks for. */
+export function highlightedOutput(term: { write(data: string): void }, highlighting: () => Highlighting) {
   let hl = new OutputHighlighter();
   const decoder = new TextDecoder();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -271,7 +273,7 @@ export function highlightedOutput(term: { write(data: string): void }, enabled: 
   const flush = () => {
     clearTimeout(timer);
     timer = undefined;
-    const rest = safely(() => hl.flush(enabled()), "");
+    const rest = safely(() => hl.flush(highlighting()), "");
     if (rest) term.write(rest);
   };
 
@@ -285,7 +287,7 @@ export function highlightedOutput(term: { write(data: string): void }, enabled: 
       }
       windowChars += text.length;
       clearTimeout(timer);
-      term.write(safely(() => hl.write(text, enabled() && windowChars < FLOOD), text));
+      term.write(safely(() => hl.write(text, windowChars < FLOOD && highlighting()), text));
       if (hl.waiting) timer = setTimeout(flush, HOLD_MS);
     },
     /** Before anything else is written to the terminal. */

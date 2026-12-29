@@ -2,7 +2,7 @@ import { Fragment, useState } from "react";
 import { ArrowLeft, Check, ChevronRight, Copy, Download, Pencil, Plus, Share2, Trash2 } from "lucide-react";
 import { useT } from "../i18n";
 import { copyText, uid, useStore } from "../lib/store";
-import { SAME_AS_APP, SYSTEM, appColors, builtinThemes, isHex, readableOn, normHex, parseTheme, terminalColors, themeCode, type Theme } from "../lib/themes";
+import { SAME_AS_APP, SYSTEM, appColors, builtinThemes, isHex, readableOn, normHex, parseTheme, terminalColors, textBlue, themeCode, type Theme } from "../lib/themes";
 import { Button, Field, IconButton, Modal } from "./ui";
 
 type Kind = "app" | "terminal";
@@ -353,7 +353,7 @@ function AppPreview({ theme }: { theme: Theme }) {
           <b style={{ background: l.accent }} />
         </span>
         <span className="app-preview-term mono" style={{ background: term.background, color: term.foreground, borderColor: l.line }}>
-          <span style={{ color: term.green }}>me@api-1</span>:<span style={{ color: term.blue }}>~</span>$ <span className="theme-cursor" style={{ background: term.cursor }} />
+          <span style={{ color: term.green }}>me@api-1</span>:<span style={{ color: term[textBlue(theme)] }}>~</span>$ <span className="theme-cursor" style={{ background: term.cursor }} />
         </span>
       </span>
     </span>
@@ -367,7 +367,7 @@ function TermPreview({ theme }: { theme: Theme }) {
     <>
       <span style={{ color: c.green }}>me@api-1</span>
       <span>:</span>
-      <span style={{ color: c.blue }}>~</span>
+      <span style={{ color: c[textBlue(theme)] }}>~</span>
       <span>$ </span>
     </>
   );
@@ -375,8 +375,8 @@ function TermPreview({ theme }: { theme: Theme }) {
     <span className="theme-preview mono" style={{ background: c.background, color: c.foreground }}>
       <span>{prompt}ls</span>
       <span>
-        <span style={{ color: c.blue }}>app</span>{"  "}
-        <span style={{ color: c.blue }}>logs</span>{"  "}
+        <span style={{ color: c[textBlue(theme)] }}>app</span>{"  "}
+        <span style={{ color: c[textBlue(theme)] }}>logs</span>{"  "}
         <span style={{ color: c.green }}>deploy.sh</span>{"  "}
         <span>notes.md</span>
       </span>

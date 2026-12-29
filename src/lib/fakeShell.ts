@@ -4,7 +4,7 @@
 import { tr } from "../i18n";
 import type { Terminal } from "@xterm/xterm";
 import type { Host } from "./types";
-import { highlightedOutput } from "./highlight";
+import { highlightedOutput, type Highlighting } from "./highlight";
 
 export type SessionStatus = "connecting" | "connected" | "failed" | "closed";
 
@@ -43,7 +43,7 @@ interface Options {
   /** Called with a secret the user typed in, after it worked. */
   onSecret?: (value: string) => void;
   onExit: () => void;
-  highlight: () => boolean;
+  highlight: () => Highlighting;
 }
 
 export function runFakeSession(term: Terminal, host: Host, { initialCommand, secret, onStatus, onSecret, onExit, highlight }: Options): () => void {

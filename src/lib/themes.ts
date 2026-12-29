@@ -28,6 +28,8 @@ export const builtinThemes: Theme[] = [
   t("monokai", "Monokai", "#272822 #f8f8f2 #f8f8f0 #49483e", "#272822 #f92672 #a6e22e #f4bf75 #66d9ef #ae81ff #a1efe4 #f8f8f2", "#75715e #f92672 #a6e22e #f4bf75 #66d9ef #ae81ff #a1efe4 #f9f8f5"),
   t("tomorrow-night", "Tomorrow Night", "#1d1f21 #c5c8c6 #c5c8c6 #373b41", "#1d1f21 #cc6666 #b5bd68 #f0c674 #81a2be #b294bb #8abeb7 #c5c8c6", "#969896 #cc6666 #b5bd68 #f0c674 #81a2be #b294bb #8abeb7 #ffffff"),
   t("solarized-dark", "Solarized Dark", "#002b36 #839496 #93a1a1 #073642", "#073642 #dc322f #859900 #b58900 #268bd2 #d33682 #2aa198 #eee8d5", "#586e75 #cb4b16 #586e75 #657b83 #839496 #6c71c4 #93a1a1 #fdf6e3"),
+  t("putty", "PuTTY", "#000000 #bbbbbb #00ff00 #555555", "#000000 #bb0000 #00bb00 #bbbb00 #0000bb #bb00bb #00bbbb #bbbbbb", "#555555 #ff5555 #55ff55 #ffff55 #5555ff #ff55ff #55ffff #ffffff"),
+  t("putty-light-blue", "PuTTY Light Blue", "#000000 #bbbbbb #00ff00 #555555", "#000000 #bb0000 #00bb00 #bbbb00 #3050d0 #bb00bb #00bbbb #bbbbbb", "#555555 #ff5555 #55ff55 #ffff55 #5555ff #ff55ff #55ffff #ffffff"),
   t("solarized-light", "Solarized Light", "#fdf6e3 #657b83 #586e75 #eee8d5", "#073642 #dc322f #859900 #b58900 #268bd2 #d33682 #2aa198 #eee8d5", "#002b36 #cb4b16 #586e75 #657b83 #839496 #6c71c4 #93a1a1 #fdf6e3"),
   t("one-light", "One Light", "#fafafa #383a42 #526fff #e5e5e6", "#383a42 #e45649 #50a14f #c18401 #4078f2 #a626a4 #0184bc #a0a1a7", "#696c77 #e45649 #50a14f #c18401 #4078f2 #a626a4 #0184bc #fafafa"),
   t("github-light", "GitHub Light", "#ffffff #24292f #0969da #b6d7ff", "#24292f #cf222e #116329 #4d2d00 #0969da #8250df #1b7c83 #6e7781", "#57606a #a40e26 #1a7f37 #633c01 #218bff #a475f9 #3192aa #8c959f"),
@@ -75,6 +77,12 @@ export const normHex = (s: string) => `#${s.trim().replace("#", "").toLowerCase(
 
 /* ---------- what a theme gives the terminal and the app ---------- */
 
+/** The theme's blue for text: the bright one when plain blue barely shows on the background. */
+export function textBlue(theme: Theme): "blue" | "brightBlue" {
+  const [bg, blue, bright] = [theme.c[0]!, theme.c[8]!, theme.c[16]!];
+  return contrast(blue, bg) >= 3 || contrast(bright, bg) <= contrast(blue, bg) ? "blue" : "brightBlue";
+}
+
 export function terminalColors(theme: Theme): ITheme & { background: string; foreground: string } {
   const [bg, fg, cursor, sel, ...ansi] = theme.c as [string, string, string, string, ...string[]];
   const out: Record<string, string> = { background: bg, foreground: fg, cursor, cursorAccent: bg, selectionBackground: sel.length === 7 ? `${sel}66` : sel };
@@ -93,9 +101,7 @@ export function appColors(theme: Theme): Record<string, string> | null {
   if (theme.id === "detour-dark" || theme.id === "detour-light") return null;
   const [bg, fg, , , , red, green, yellow, blue] = theme.c as string[];
   const light = isLight(theme);
-  // Blue is the accent; the bright one when plain blue barely shows on the background.
-  const brightBlue = theme.c[16]!;
-  const accent = contrast(blue!, bg!) >= 3 || contrast(brightBlue, bg!) <= contrast(blue!, bg!) ? blue! : brightBlue;
+  const accent = textBlue(theme) === "blue" ? blue! : theme.c[16]!;
   const common = {
     "--bg": bg!,
     "--text": fg!,

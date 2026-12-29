@@ -6,7 +6,7 @@ import type { Terminal } from "@xterm/xterm";
 import { api, errorText, isCoreError, trustMore, type SecretKind } from "./api";
 import type { SessionStatus } from "./fakeShell";
 import type { Host } from "./types";
-import { highlightedOutput } from "./highlight";
+import { highlightedOutput, type Highlighting } from "./highlight";
 import { tr } from "../i18n";
 
 const C = { reset: "\x1b[0m", dim: "\x1b[2m", red: "\x1b[31m" };
@@ -31,7 +31,7 @@ interface Options {
   onSecret: (kind: SecretKind, value: string) => void;
   askHostKey: (q: HostKeyQuestion) => Promise<HostKeyAnswer>;
   /** Highlight the output (read on every write, so it follows the setting). */
-  highlight: () => boolean;
+  highlight: () => Highlighting;
   /** The core's session is up: its id, for showing it again elsewhere. */
   onSession?: (id: string) => void;
 }

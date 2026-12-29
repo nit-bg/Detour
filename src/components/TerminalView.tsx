@@ -5,7 +5,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import { AppWindow, ChevronDown, ChevronUp, ClipboardPaste, Columns2, Copy, FolderOpen, Rows2, Search, ShieldAlert, ShieldQuestion, X } from "lucide-react";
 import type { Host } from "../lib/types";
-import { terminalColors } from "../lib/themes";
+import { terminalColors, textBlue } from "../lib/themes";
 import { runFakeSession, type SessionSecret, type SessionStatus } from "../lib/fakeShell";
 import { runRealSession, type HostKeyAnswer, type HostKeyQuestion } from "../lib/realSession";
 import { api, errorText, type SecretKind } from "../lib/api";
@@ -63,8 +63,9 @@ export function TerminalView({ host, paneId, active, initialCommand, attach, onS
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   // A link the server wrote (OSC 8) that was clicked: opened only once the person says so.
   const [link, setLink] = useState<string | null>(null);
-  const cb = useRef({ onStatus, onExit, onSplit, onMoveFocus, clipboard: settings.clipboard, highlight: settings.highlight });
-  cb.current = { onStatus, onExit, onSplit, onMoveFocus, clipboard: settings.clipboard, highlight: settings.highlight };
+  const highlight = settings.highlight && textBlue(themes.terminal);
+  const cb = useRef({ onStatus, onExit, onSplit, onMoveFocus, clipboard: settings.clipboard, highlight });
+  cb.current = { onStatus, onExit, onSplit, onMoveFocus, clipboard: settings.clipboard, highlight };
 
   const copySelection = async () => {
     const term = termRef.current;
