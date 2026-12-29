@@ -192,7 +192,8 @@ jobs:
           # macOS: signed without a certificate ("-"), or it calls the downloaded app damaged.
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         with:
-          args: ${{ env.TAURI_ARGS }}
+          # No .rpm: its version can't have the "-" of nit-bg's versions (0.7.4-nit.3).
+          args: ${{ env.TAURI_ARGS }} ${{ runner.os == 'Linux' && '--bundles deb,appimage' || '' }}
 
       # What the updater installs on macOS, for scripts/release-nit.mjs to sign: Tauri makes it
       # only where the updater key is.
