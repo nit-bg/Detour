@@ -460,9 +460,56 @@ function savedHidden(key: string, fallback: boolean) {
   }
 }
 
+const FOLDERS_KEY = "detour.files.folders";
+
+/** The folders last open on each side with a host. */
+interface Folders {
+  local?: string;
+  remote?: string;
+}
+
+/** By host id; kept on this device. */
+function savedFolders(): Record<string, Folders> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(FOLDERS_KEY) ?? "{}");
+    return saved && typeof saved === "object" ? (saved as Record<string, Folders>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The folder a side had with this host last time; null when there is none. */
+function lastFolder(hostId: string, side: Side): string | null {
+  const dir: unknown = savedFolders()[hostId]?.[side];
+  return typeof dir === "string" ? dir : null;
+}
+
+/** Keeps where a side is for the next time; folders of hosts that are gone (not in `hosts`) go too. */
+function keepFolder(hostId: string, side: Side, dir: string, hosts: Host[]) {
+  const known = new Set(hosts.map((h) => h.id));
+  const all = Object.fromEntries(Object.entries(savedFolders()).filter(([id]) => known.has(id)));
+  try {
+    localStorage.setItem(FOLDERS_KEY, JSON.stringify({ ...all, [hostId]: { ...all[hostId], [side]: dir } }));
+  } catch {
+    /* private mode: the next one starts in the home folder */
+  }
+}
+
 /** An SFTP tab or pane: this computer on the left, the server on the right (or which host to open). */
 export function FilesView({ host, inPane = false, active, onStatus, onClose, onPickHost }: Props) {
+  const { ws } = useStore();
+  const hosts = useRef(ws.hosts);
+  hosts.current = ws.hosts;
   const [localDir, setLocalDir] = useState<string | null>(null);
+  const hostId = host?.id ?? null;
+  // Read once per host: what this tab keeps while it is open must not move it.
+  const localStart = useMemo(() => (hostId ? lastFolder(hostId, "local") : null), [hostId]);
+  // Only a folder the person went to is kept: starting in the home folder because the last one
+  // is out of reach (a drive not plugged in) doesn't forget it.
+  const [localMoved, setLocalMoved] = useState(false);
+  useEffect(() => {
+    if (hostId && localMoved && localDir !== null) keepFolder(hostId, "local", localDir, hosts.current);
+  }, [hostId, localMoved, localDir]);
   const [localRefresh, setLocalRefresh] = useState(0);
   const [remoteDir, setRemoteDir] = useState<string | null>(null);
   const remote = useRef<RemoteHandle | null>(null);
@@ -489,7 +536,7 @@ export function FilesView({ host, inPane = false, active, onStatus, onClose, onP
       {drag.view}
       <div className="files-panes" ref={split.box}>
         <div className={`files-left ${hidden ? "hidden" : ""}`} ref={split.left} style={{ width: split.width }}>
-          <LocalPane dir={localDir} onDir={setLocalDir} refreshKey={localRefresh} target={target} onUpload={(items) => remote.current?.upload(items)} onDragRows={drag.start("local")} onHide={host ? () => hideLocal(true) : undefined} />
+          <LocalPane dir={localDir} start={localStart} onDir={(d, moved) => (setLocalDir(d), setLocalMoved((m) => m || moved))} refreshKey={localRefresh} target={target} onUpload={(items) => remote.current?.upload(items)} onDragRows={drag.start("local")} onHide={host ? () => hideLocal(true) : undefined} />
         </div>
         <div className={`files-divider ${hidden ? "hidden" : ""}`} onMouseDown={split.start} onDoubleClick={split.reset} />
         {host ? (
@@ -518,7 +565,7 @@ export function FilesView({ host, inPane = false, active, onStatus, onClose, onP
 
 function RemotePane({ host, active, onStatus, onClose, localDir, onDownloaded, onFolder, handle, onDragRows, onShowLocal }: RemoteProps) {
   const t = useT();
-  const { update, toast, applyTeamView, connect: openTerminal, settings } = useStore();
+  const { ws, update, toast, applyTeamView, connect: openTerminal, settings } = useStore();
   const [phase, setPhase] = useState<Phase>({ kind: "connecting" });
   const [path, setPath] = useState("");
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
@@ -575,7 +622,8 @@ function RemotePane({ host, active, onStatus, onClose, localDir, onDownloaded, o
             toast({ text: errorText(e), tone: "error" });
           }
         }
-        void open(opened.id, opened.home);
+        // Where this host was left.
+        void open(opened.id, lastFolder(host.id, "remote") ?? opened.home, undefined, opened.home);
       } catch (e) {
         if (isCoreError(e) && e.kind === "needSecret") return setPhase({ kind: "secret", secret: e.secret, trust: answer.trust });
         if (isCoreError(e) && e.kind === "authFailed" && answer.secret) return setPhase({ kind: "secret", secret: e.secret ?? "password", trust: answer.trust, error: errorText(e) });
@@ -637,11 +685,15 @@ function RemotePane({ host, active, onStatus, onClose, localDir, onDownloaded, o
 
   /* ---------- browsing ---------- */
 
-  /** Shows a folder; `select` picks an entry in it. */
-  const open = async (id: string, dir: string, select?: string | null) => {
+  /**
+   * Shows a folder; `select` picks an entry in it. The first one of a connection comes with the
+   * `home` folder to show when it is gone, and isn't kept for the next time: the person didn't go there.
+   */
+  const open = async (id: string, dir: string, select?: string | null, home?: string): Promise<void> => {
     setLoading(true);
     try {
       const list = await api.filesList(id, dir);
+      if (home === undefined && dir !== pathRef.current) keepFolder(host.id, "remote", dir, ws.hosts);
       setPath(dir);
       setEntries(list);
       setListError(null);
@@ -649,6 +701,7 @@ function RemotePane({ host, active, onStatus, onClose, localDir, onDownloaded, o
       setRenaming(null);
       setCreating(false);
     } catch (e) {
+      if (home !== undefined && dir !== home) return await open(id, home, undefined, home);
       if (pathRef.current) toast({ text: errorText(e), tone: "error" });
       else setListError(errorText(e));
     } finally {

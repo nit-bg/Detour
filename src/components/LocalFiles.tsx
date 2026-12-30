@@ -38,8 +38,9 @@ export const lastPart = (dir: string) => dir.replace(/[\\/]+$/, "").split(/[\\/]
 /**
  * This computer's side of a file browser: browse, make folders, and send what
  * is picked to the server's folder (`target`, null while there is none).
+ * It starts in `start`, or in the home folder without one or when it is gone.
  */
-export function LocalPane({ dir, onDir, refreshKey, target, onUpload, onDragRows, onHide }: { dir: string | null; onDir: (d: string) => void; refreshKey: number; target: string | null; onUpload: (items: LocalFile[]) => void; onDragRows: StartDrag; onHide?: () => void }) {
+export function LocalPane({ dir, start, onDir, refreshKey, target, onUpload, onDragRows, onHide }: { dir: string | null; start: string | null; onDir: (d: string, moved: boolean) => void; refreshKey: number; target: string | null; onUpload: (items: LocalFile[]) => void; onDragRows: StartDrag; onHide?: () => void }) {
   const t = useT();
   const { toast, settings } = useStore();
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
@@ -58,6 +59,8 @@ export function LocalPane({ dir, onDir, refreshKey, target, onUpload, onDragRows
   const listRef = useRef<HTMLDivElement>(null);
   const dirRef = useRef(dir);
   dirRef.current = dir;
+  // The person went to a folder themself: from then on `start` moves nothing.
+  const moved = useRef(false);
 
   const sorted = useMemo(() => (entries ? sortEntries(entries, sort.by, sort.desc) : null), [entries, sort]);
   const picked = sorted?.filter((e) => sel.includes(e.name)) ?? [];
@@ -79,12 +82,13 @@ export function LocalPane({ dir, onDir, refreshKey, target, onUpload, onDragRows
 
   /** Shows a folder; `select` picks an entry in it. */
   const go = async (to: string, select?: string | null) => {
+    if (to !== dirRef.current) moved.current = true;
     setLoading(true);
     try {
       const list = await api.localList(to);
       setEntries(list);
       setError(null);
-      onDir(to);
+      onDir(to, to !== dirRef.current);
       selectOnly(select !== undefined ? select : sortEntries(list, sort.by, sort.desc)[0]?.name ?? null);
       setCreating(false);
     } catch (e) {
@@ -96,13 +100,34 @@ export function LocalPane({ dir, onDir, refreshKey, target, onUpload, onDragRows
   };
 
   useEffect(() => {
-    void api.localHome().then((h) => {
+    const begin = async () => {
+      const h = await api.localHome();
       setHome(h);
-      void go(dir ?? h);
-    });
-    // Starts once; later folders come from go().
+      for (const to of start === null ? [h] : [start, h]) {
+        // With a server picked later, this side is already somewhere: only `start` is worth going to.
+        if (moved.current || (to !== start && dirRef.current !== null)) return;
+        setLoading(true);
+        try {
+          const list = await api.localList(to);
+          if (moved.current) return;
+          setEntries(list);
+          setError(null);
+          onDir(to, false);
+          selectOnly(sortEntries(list, sort.by, sort.desc)[0]?.name ?? null);
+          setLoading(false);
+          return;
+        } catch (e) {
+          // The folder of last time is gone (or its drive is): the home folder.
+          if (moved.current) return;
+          setLoading(false);
+          if (to === h) setError(errorText(e));
+        }
+      }
+    };
+    void begin();
+    // Runs again when a server is picked; later folders come from go().
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [start]);
 
   // Something was downloaded here: show it.
   useEffect(() => {
